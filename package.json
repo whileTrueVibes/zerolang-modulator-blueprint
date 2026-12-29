@@ -1,0 +1,10 @@
+{
+  "name": "zerolang-modulator-project",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node scripts/zero-gate.mjs",
+    "test": "node scripts/zero-gate.mjs"
+  }
+}

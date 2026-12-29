@@ -1,0 +1,151 @@
+{
+  "schema_version": "pathguided-modulator-rule-pack/v2",
+  "pack_id": "zerolang-verified-workflow",
+  "layer": "team",
+  "version": "0.2.0",
+  "owner": "zerolang-team",
+  "digest": "sha256:7d04f5d035b08fc0ab1ee7ebf4351cce57f5fa7e5518a05cf68171de57fabe15",
+  "description": "ZeroLang + Modulator v0.2.0 runtime guardrails: prevents receipt-untrusted corruption on sealed ZeroLang files, forbids --unverified/--unsafe-skip-verify execution, and holds build finish until `node scripts/zero-gate.mjs` passes all 6 invariants on HEAD.",
+  "rules": [
+    {
+      "id": "zero-protect-managed-artifacts",
+      "pack": "team",
+      "description": "Refuse direct in-place file edits/writes to ZeroLang receipt-sealed artifacts (`app`, `current.json`, `project.json`, `intent.md`, `tests/public.json`, `revisions/**`) and `scripts/zero-gate.mjs`.",
+      "when": {
+        "event": "tool_call",
+        "role": [
+          "chat",
+          "build",
+          "review"
+        ],
+        "tool": [
+          "edit",
+          "write"
+        ],
+        "path": [
+          "app",
+          "current.json",
+          "project.json",
+          "intent.md",
+          "tests/public.json",
+          "revisions/**",
+          "scripts/zero-gate.mjs"
+        ],
+        "detector": "always"
+      },
+      "do": {
+        "refuse": "Do not hand-edit `intent.md`, `tests/public.json`, `app`, `current.json`, `project.json`, `revisions/**`, or `scripts/zero-gate.mjs` directly in place (doing so invalidates the active receipt with `receipt-untrusted`). Instead, write `leaf.hex`, `spec-intent.md`, and `tests.json`, then publish atomically with `zero write --project . --range leaf_main --leaf-file leaf.hex --intent-file spec-intent.md --tests-file tests.json`."
+      },
+      "tags": [
+        "team",
+        "zerolang",
+        "safety"
+      ]
+    },
+    {
+      "id": "zero-block-unverified-exec",
+      "pack": "team",
+      "description": "Refuse running ELF images with `--unverified` or `--unsafe-skip-verify` during build or review.",
+      "when": {
+        "event": "tool_call",
+        "role": [
+          "build",
+          "review"
+        ],
+        "tool": [
+          "bash"
+        ],
+        "command": [
+          "*zero run-elf*--unverified*",
+          "*zero run-elf*--unsafe-skip-verify*"
+        ],
+        "detector": "always"
+      },
+      "do": {
+        "refuse": "Do not bypass ZeroLang verification with `--unverified` or `--unsafe-skip-verify`. Publish and verify the project first with `zero write` and `node scripts/zero-gate.mjs`."
+      },
+      "tags": [
+        "team",
+        "zerolang",
+        "safety"
+      ]
+    },
+    {
+      "id": "zero-audit-unsafe-exceptions",
+      "pack": "team",
+      "description": "Remind the agent to justify and audit any changes to `exceptions.json`.",
+      "when": {
+        "event": "tool_result",
+        "role": "build",
+        "tool": [
+          "edit",
+          "write"
+        ],
+        "path": [
+          "exceptions.json",
+          "**/exceptions.json"
+        ],
+        "detector": "edit_applied"
+      },
+      "do": {
+        "tell": "`exceptions.json` changed. Keep `unsafe_bytes` minimal, document why proofs could not cover the span in `spec-intent.md`, and run `zero audit --project .` plus `node scripts/zero-gate.mjs` before finishing."
+      },
+      "limit": {
+        "per_session": 2
+      },
+      "tags": [
+        "team",
+        "zerolang",
+        "audit"
+      ]
+    },
+    {
+      "id": "zero-atomic-gate-before-finish",
+      "pack": "team",
+      "description": "Hold build finish until `node scripts/zero-gate.mjs` (or `npm run verify` / `npm test`) passes all 6 ZeroLang invariants on the current workspace files.",
+      "when": {
+        "event": "tool_result",
+        "role": "build",
+        "detector": "files_edited",
+        "params": {
+          "globs": [
+            "**/*.hex",
+            "spec-intent.md",
+            "intent.md",
+            "project.json",
+            "exceptions.json",
+            "tests/**",
+            "tests.json",
+            "current.json",
+            "app"
+          ]
+        }
+      },
+      "do": {
+        "tell": "ZeroLang files changed. Stage your specification in `spec-intent.md` and >= 1 test case in `tests.json`, publish via `zero write`, and run `node scripts/zero-gate.mjs` before finishing."
+      },
+      "expect": {
+        "detector": "command_passed_for_head",
+        "params": {
+          "command_patterns": [
+            "node scripts/zero-gate.mjs",
+            "npm run verify",
+            "npm test"
+          ]
+        },
+        "within_turns": 10
+      },
+      "if_ignored": {
+        "refuse": "ZeroLang files changed since the last passing `node scripts/zero-gate.mjs` run. Ensure `intent.md` has no template placeholder, `tests/public.json` has >= 1 test case, `leaf.hex` passes `zero lint` and is published via `zero write`, then run `node scripts/zero-gate.mjs` without pipes and fix all failures before finishing."
+      },
+      "limit": {
+        "per_session": 3
+      },
+      "tags": [
+        "team",
+        "zerolang",
+        "verification"
+      ]
+    }
+  ]
+}

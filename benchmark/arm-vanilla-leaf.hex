@@ -1,0 +1,38 @@
+0000: 48 31 c0              ; xor rax, rax
+0003: 48 31 d2              ; xor rdx, rdx
+0006: 48 31 c9              ; xor rcx, rcx
+0009: 4d 31 c0              ; .L_loop: xor r8, r8
+000c: 48 39 f1              ; cmp rcx, rsi
+000f: 7d 45                 ; jge .L_done
+0011: 44 0fb6 04 0f         ; movzx r9b, byte ptr [rdi + rcx]
+0015: 48 ff c1              ; inc rcx
+0018: 4d 85 c0              ; test r8, r8
+001b: 75 14                 ; jnz .L_quoted
+001d: 41 80 f9 22           ; cmp r9b, 0x22
+0021: 74 16                 ; je .L_toggle
+0023: 41 80 f9 28           ; cmp r9b, 0x28
+0027: 74 16                 ; je .L_open
+0029: 41 80 f9 29           ; cmp r9b, 0x29
+002d: 74 1c                 ; je .L_close
+002f: eb d7                 ; jmp .L_loop
+0031: 41 80 f9 22           ; .L_quoted: cmp r9b, 0x22
+0035: 74 02                 ; je .L_toggle
+0037: eb cf                 ; jmp .L_loop
+0039: 49 83 f0 01           ; .L_toggle: xor r8, 1
+003d: eb c9                 ; jmp .L_loop
+003f: 48 ff c0              ; .L_open: inc rax
+0042: 48 39 c2              ; cmp rdx, rax
+0045: 48 0f 4c d0           ; cmovl rdx, rax
+0049: eb bd                 ; jmp .L_loop
+004b: 48 85 c0              ; .L_close: test rax, rax
+004e: 74 13                 ; jz .L_fail
+0050: 48 ff c8              ; dec rax
+0053: eb b3                 ; jmp .L_loop
+0055: 48 85 c0              ; .L_done: test rax, rax
+0058: 75 09                 ; jnz .L_fail
+005a: 4d 85 c0              ; test r8, r8
+005d: 75 04                 ; jnz .L_fail
+005f: 48 89 d0              ; mov rax, rdx
+0062: c3                    ; ret
+0063: 48 31 c0              ; .L_fail: xor rax, rax
+0066: c3                    ; ret

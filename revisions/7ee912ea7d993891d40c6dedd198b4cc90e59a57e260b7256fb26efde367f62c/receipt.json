@@ -1,0 +1,48 @@
+{
+  "receipt": {
+    "schema": "zerolang-receipt-v1",
+    "app_digest": "sha256:7ee912ea7d993891d40c6dedd198b4cc90e59a57e260b7256fb26efde367f62c",
+    "intent_digest": "sha256:73cfbc80d6ffe23009c2940dd70b1b4e29d41f4dfd29d0f15c0cbebd1073aa4b",
+    "tests_digest": "sha256:9a3c86294bf2c9c71d0ed9f1cf4a3db1c8260b10c95bac5da807520995075fb4",
+    "parent_digest": "sha256:76767865719cf072eef54d4c1c5b6beeec3a78464cedd227feb26bd3e7d34c1e",
+    "verifier": {
+      "name": "zero",
+      "version": "0.20.0",
+      "profile": "zerolang-leaf-v1"
+    },
+    "target": "linux-x86_64",
+    "abi": "zerolang-leaf-v1",
+    "envelope_digest": "sha256:01c35801f39129af106085f2ad2340621e7f78ba070e221ddf9e021ac34d018e",
+    "results": {
+      "public": [
+        {
+          "name": "empty",
+          "ok": true,
+          "detail": "returned 0"
+        },
+        {
+          "name": "five_bytes",
+          "ok": true,
+          "detail": "returned 5"
+        }
+      ],
+      "hidden": []
+    },
+    "ranges": [
+      {
+        "range_id": "leaf_main",
+        "file_offset": 4352,
+        "image_relative_va": 4352,
+        "capacity": 128,
+        "used_length": 6,
+        "digest": "sha256:cac66008c54cefa94283a725bcc91482f1b14d6d93db309559940b01d44a29d9",
+        "allowed_edges": []
+      }
+    ]
+  },
+  "seal": {
+    "algorithm": "hmac-sha256",
+    "digest": "sha256:6c4a718415331131fa15e85ee6ad96c007c1766c61a8c0ea9faeea445f2e01af",
+    "mac": "hmac-sha256:c6dcc518a284bf5a1349f3a2110b0964bffe2fad587a04d2582e77b36b54464c"
+  }
+}
