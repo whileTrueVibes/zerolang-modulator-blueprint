@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, symlinkSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { args, json, outcome, negative, gate, cases, audit, regression, compareOutputs, positive, digest } from '../scripts/lib/runner-core.mjs';
+import { execute, git, identity, snapshot, checkSnapshot, tree, gitEnv } from '../scripts/lib/runner-io.mjs';
+import { compareControls, loadControl, toolsPreflight, catalogPreflight } from '../scripts/lib/runner-controls.mjs';
+import { plan } from '../scripts/lib/runner-plan.mjs';
+const fixture = new URL('./fixtures/double-length/',import.meta.url);
+const expected = JSON.parse(readFileSync(new URL('tests.json',fixture))).cases;
+const policy = { cases:expected, verified_ranges:1, require_audit:false };
+const step = obj => ({exit_code:0,signal:null,stdout:JSON.stringify(obj),stderr:'',incomplete:false});
+const good = project => ({ok:true,gate:'zero-gate/v0.2.0',project,receipt:'verified',verified_ranges:1,recorded_cases:3,unsafe_bytes:0});
+const report = {ok:true,executed:true,recorded_cases:3,cases:expected.map(c => ({name:c.name,ok:true}))};
+const publicBytes = JSON.stringify({cases:expected});
+const rejects = (fn,reason,exit=1) => assert.throws(fn,e => e.reason === reason && e.exit === exit);
+const temp = () => mkdtempSync(join(tmpdir(),'m2-runner-test-'));
+function repo() {
+  const root = temp();
+  const call = (argv,input) => {
+    const p = spawnSync('/usr/bin/git',['-C',root,...argv],{input,encoding:'utf8',timeout:2000,env:{...gitEnv,GIT_AUTHOR_NAME:'fixture',GIT_AUTHOR_EMAIL:'fixture@local',GIT_COMMITTER_NAME:'fixture',GIT_COMMITTER_EMAIL:'fixture@local'}});
+    assert.equal(p.error,undefined,p.error?.message); assert.equal(p.status,0,p.stderr); return p.stdout.trim();
+  };
+  call(['init','-q']);
+  writeFileSync(join(root,'input'),'original'); writeFileSync(join(root,'.gitignore'),'ignored\n');
+  call(['add','.']); const t = call(['write-tree']); const sha = call(['commit-tree',t], 'fixture\n'); call(['update-ref','HEAD',sha]);
+  return {root,sha,call,request:{repo:root,sha,profile:'blueprint',control:'fixture'}};
+}
+for (const profile of ['blueprint','published']) {
+  test(`T01 T35 ${profile}: positive contract and advisory hook trust`,() => { assert.equal(gate(step(good('/demo')),policy,'/demo').ok,true); cases(step(report),expected,publicBytes); assert.equal(outcome().verdict,'VERIFIED'); });
+  test(`T02 T38 ${profile}: exact commit, including same-tree commit`,() => { const r=repo(); const newer=r.call(['commit-tree',r.call(['rev-parse','HEAD^{tree}']),'-p',r.sha],'same tree\n'); r.call(['update-ref','HEAD',newer]); rejects(()=>identity({...r.request,profile}),'SHA_MISMATCH'); });
+  for (const kind of ['staged','unstaged','untracked']) test(`T03 ${profile} ${kind}`,()=> { const r=repo(); writeFileSync(join(r.root,kind==='untracked'?'extra':'input'),'changed'); if(kind==='staged') r.call(['add','.']); rejects(()=>identity({...r.request,profile}),'DIRTY_SOURCE',2); });
+  for (const kind of ['HEAD','tracked']) test(`T04 ${profile} ${kind}`,()=> { const r=repo(); identity(r.request); if(kind==='tracked') writeFileSync(join(r.root,'input'),'changed'); else { const n=r.call(['commit-tree',r.call(['rev-parse','HEAD^{tree}']),'-p',r.sha],'changed\n'); r.call(['update-ref','HEAD',n]); } rejects(()=>identity(r.request,false),'INPUT_CHANGED'); });
+  test(`T05 ${profile}: snapshot excludes ignored local file`,()=> { const r=repo(); writeFileSync(join(r.root,'ignored'),'private'); const before=identity(r.request); const dest=join(temp(),'snapshot'); snapshot(r.root,before.entries,dest); assert.equal(existsSync(join(dest,'ignored')),false); assert.equal(existsSync(join(dest,'.git')),false); assert.equal(readFileSync(join(dest,'input'),'utf8'),'original'); assert.equal(identity(r.request).input_digest,before.input_digest); });
+  for(const mode of ['120000','160000']) test(`T06 ${profile} unsupported ${mode}`,()=> { const r=repo(); const oid=mode==='120000'?r.call(['hash-object','-w','--stdin'],'/etc/passwd'):r.sha; const t=r.call(['mktree'],`${mode} ${mode==='120000'?'blob':'commit'} ${oid}\tbad\n`); const sha=r.call(['commit-tree',t],'unsupported\n'); rejects(()=>tree(r.root,sha),'UNSUPPORTED_INPUT',2); });
+  test(`T07 T21 ${profile}: unreviewed package and control digest`,()=> { const entries=[{path:'package.json',mode:'100644',sha256:digest('changed')}]; const ref={files:['package.json','scripts/zero-gate.mjs','.modulator/pack.json'].map(path=>({path,mode:'100644',sha256:digest('original')}))}; rejects(()=>compareControls(ref,entries,profile),'CONTROL_DRIFT',2); });
+  for (const argv of [['--shell','sh'],['--trusted','true'],['--repo','/tmp','--repo','/tmp'],['--sha','HEAD'],['--control','../x']]) test(`T08 ${profile} ${argv.join(' ')}`,()=>rejects(()=>args(argv),'INVALID_ARGUMENT',64));
+  test(`T09 ${profile}: all named cases fail guest setup`,()=>rejects(()=>cases({...step({ok:false,failed:expected.map(c=>({name:c.name,detail:'expected output, got setup 0'}))}),exit_code:1},expected,publicBytes),'GUEST_SETUP',2));
+  test(`T10 ${profile}: actual timeout kills child group`,async()=>{ const r=await execute(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:tmpdir(),env:gitEnv,timeout:40}); assert.equal(r.error_code,null); assert.equal(r.signal,'SIGKILL'); assert.equal(r.incomplete,true); rejects(()=>positive(r),'INCOMPLETE_RUN',2); });
+  test(`T10 ${profile}: actual cancellation`,async()=> { const signal=new AbortController(); setTimeout(()=>signal.abort(),40); const r=await execute(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:tmpdir(),env:gitEnv,signal:signal.signal}); assert.equal(r.error_code,null); assert.equal(r.signal,'SIGKILL'); rejects(()=>positive(r),'INCOMPLETE_RUN',2); });
+  test(`T11 ${profile}`,()=>rejects(()=>positive({...step({ok:true}),exit_code:1}),'PROCESS_FAILED'));
+  for(const raw of ['', '{"ok":true', '{"ok":true,"ok":true}', '{"ok":true,"\\u006fk":false}', '{}\n{}']) test(`T12 ${profile} ${raw}`,()=>rejects(()=>positive({...step({}),stdout:raw}),'INVALID_RESULT'));
+  for(const patch of [{receipt:'unverified'},{recorded_cases:0},{verified_ranges:2},{unsafe_bytes:1}]) test(`T13 ${profile} ${JSON.stringify(patch)}`,()=>rejects(()=>gate(step({...good('/demo'),...patch}),policy,'/demo'),'GATE_CONTRACT'));
+  for(const change of ['output','name']) test(`T14 ${profile} ${change}`,()=> { const changed=structuredClone(expected); if(change==='output') changed[0].stdout='99\n'; else changed[0].name='unknown'; rejects(()=>cases(step(report),expected,JSON.stringify({cases:changed})),'CASE_MISMATCH'); });
+  test(`T15 ${profile}: inconsistent modes`,()=>rejects(()=>compareOutputs(good('/demo'),{...good('/demo'),recorded_cases:4}),'OUTPUT_MISMATCH'));
+  for (const kind of ['missing','changed','extra','symlink']) test(`T34 ${profile} catalog ${kind}`,()=> {
+    const root=temp(); writeFileSync(join(root,'catalog'),'reviewed');
+    const c={root,files:[{path:'catalog',mode:'100644',sha256:digest('reviewed')}]};
+    if(kind==='missing') c.root=join(root,'missing');
+    if(kind==='changed') writeFileSync(join(root,'catalog'),'changed');
+    if(kind==='extra') writeFileSync(join(root,'extra'),'unexpected');
+    if(kind==='symlink') symlinkSync('/etc/passwd',join(root,'link'));
+    rejects(()=>catalogPreflight(c),'CATALOG_UNAVAILABLE',2);
+  });
+  test(`T37 ${profile}: no external reference`,()=>rejects(()=>loadControl({repo:'/tmp/unregistered',profile,control:'m2-test-no-such-control'}),'CONTROL_MISSING',2));
+  for(const change of ['bytes','mode']) test(`T39 ${profile} ${change}`,()=> { const r=repo(), b=identity(r.request), dest=join(temp(),'snapshot'); snapshot(r.root,b.entries,dest); if(change==='bytes') writeFileSync(join(dest,'input'),'changed'); else chmodSync(join(dest,'input'),0o755); rejects(()=>checkSnapshot(dest,b.entries),'INPUT_CHANGED'); });
+  test(`T40 ${profile}: actual output limit`,async()=> { const r=await execute(process.execPath,['-e','process.stdout.write("x".repeat(8192))'],{cwd:tmpdir(),env:gitEnv,limit:64}); assert.equal(r.error_code,null); assert.equal(Buffer.byteLength(r.stdout),64); rejects(()=>positive(r),'INCOMPLETE_RUN',2); });
+  test(`T41 ${profile}: missing explicit audit`,()=>rejects(()=>audit(step({ok:true}),true),'AUDIT_UNAVAILABLE',2));
+}
+for(const kind of ['placeholder','stale']) {
+  test(`T16 blueprint intended ${kind}`,()=>negative({exit_code:1,stderr:kind==='placeholder'?'unedited starter placeholder':'Unpublished edits'},kind));
+  test(`T17 blueprint missing binary ${kind}`,()=>rejects(()=>negative({exit_code:1,stderr:'Cannot find zero CLI'},kind),'TOOL_UNAVAILABLE',2));
+  test(`T18 blueprint unexpected acceptance ${kind}`,()=>rejects(()=>negative({exit_code:0,stderr:''},kind),'NEGATIVE_CONTROL'));
+}
+for(const kind of ['missing','skip']) test(`T19 blueprint ${kind}`,()=>rejects(()=>regression({exit_code:0,stdout:kind==='skip'?'ok 1 - required # SKIP':'ok 1 - different'},['required']),'REGRESSION_INCOMPLETE'));
+test('T20 published actual public-case failure',()=>rejects(()=>cases({...step({ok:false,executed:true,failed:[{name:'ascii',detail:'got 2'}]}),exit_code:1},expected,publicBytes),'TEST_FAILED'));
+test('strict JSON rejects unsafe number and trailing data',()=> { for(const s of ['{"x":1e999}','{"x":9007199254740992}','{}junk']) rejects(()=>json(s),'INVALID_RESULT'); assert.deepEqual(json('{"a":[{"b":"x\\\""},true,null]}'),{a:[{b:'x"'},true,null]}); });
+test('CLI valid flags and no request environment surface',()=>assert.equal(args(['--repo','/tmp/demo','--profile','published','--sha','a'.repeat(40),'--control','review-v1']).profile,'published'));
+test('actual ENOENT is blocked',async()=> { const r=await execute('/nonexistent-m2-tool',[],{cwd:tmpdir(),env:gitEnv}); rejects(()=>positive(r),'TOOL_UNAVAILABLE',2); });
+// These are execution-plan doubles, explicitly not live ZeroLang evidence.
+for(const profile of ['blueprint','published']) test(`T01 ${profile} complete fixed plan (simulated tools)`,async()=> {
+  const work=temp(), source=join(work,'snapshot'), project=join(work,'project'), calls=[];
+  mkdirSync(source); mkdirSync(join(source,'scripts'));
+  const put=(base,path,bytes)=> { const parts=path.split('/'); parts.pop(); mkdirSync(join(base,...parts),{recursive:true}); writeFileSync(join(base,path),bytes); };
+  const files=['scripts/zero-gate.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
+  for(const e of files) put(source,e.path,'reviewed');
+  for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(source,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,fixture)));
+  const materialize=base=> { put(base,'app','fixture only'); put(base,'current.json',JSON.stringify({digest:'sha256:'+'a'.repeat(64)})); put(base,'project.json','{}'); put(base,'intent.md','fixture'); put(base,'tests/public.json',publicBytes); put(base,'revisions/example','fixture'); };
+  if(profile==='published') materialize(source);
+  const fakeStep=async(id,tool,argv,cwd,mode)=> {
+    calls.push({id,tool,argv,cwd,mode});
+    if(id==='bootstrap') { materialize(project); for(const e of files) put(project,e.path,'reviewed'); }
+    if(id==='regression') return {...step({}),stdout:'ok 1 - baseline\n'};
+    if(id==='placeholder') return {exit_code:1,stderr:'unedited starter placeholder'};
+    if(id==='stale') return {exit_code:1,stderr:'Unpublished edits'};
+    if(id.startsWith('gate-')) return step(good(project));
+    if(id==='public-cases') return step(report);
+    if(id==='receipt') return step({ok:true,code:'verified',revision:'sha256:'+'a'.repeat(64),receipt_digest:'sha256:'+'d'.repeat(64),ranges:1,cases:3});
+    if(id==='demo-sha') return {...step({}),stdout:'b'.repeat(40)+'\n'};
+    return step({ok:true});
+  };
+  const result=await plan({request:{profile},ref:{files,policy:{...policy,regression_names:['baseline']}},snapshot:source,work,step:fakeStep,evaluateReceipt:()=>fakeStep('receipt')});
+  assert.equal(result.audit_available,false);
+  assert.ok(calls.some(c=>c.id==='gate-full' && c.mode==='full'));
+  assert.ok(calls.some(c=>c.id==='gate-compact' && c.mode==='compact'));
+  assert.ok(calls.some(c=>c.tool==='npm' && c.argv.join(' ')==='test'));
+  assert.equal(calls.some(c=>c.id==='publish'),profile==='blueprint');
+  assert.equal(result.demo_commit_oid,profile==='blueprint'?'b'.repeat(40):null);
+});
+test('T06 published missing tracked receipt is blocked (plan double)',async()=> { const work=temp(),source=join(work,'snapshot'); mkdirSync(source); await assert.rejects(plan({request:{profile:'published'},ref:{policy},snapshot:source,work,step:()=>assert.fail('must not execute')}),e=>e.reason==='UNSUPPORTED_INPUT'); });

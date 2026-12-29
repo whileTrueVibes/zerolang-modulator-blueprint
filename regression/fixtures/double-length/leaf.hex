@@ -1,0 +1,3 @@
+0000: 48 89 f0              ; mov rax, rsi
+0003: 48 01 f0              ; add rax, rsi
+0006: c3                    ; ret

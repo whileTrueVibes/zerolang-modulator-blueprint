@@ -1,0 +1,1 @@
+{"cases":[{"name":"empty","stdin_hex":"","stdout":"0\n","exit":0},{"name":"ascii","stdin_hex":"6162","stdout":"4\n","exit":0},{"name":"thai","stdin_hex":"e0b881","stdout":"6\n","exit":0}]}
