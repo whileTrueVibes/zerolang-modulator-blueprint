@@ -33,7 +33,7 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_SHA: ${{ github.workflow_sha || github.workflow_ref }}
-          TEST_FLOOR: '484'
+          TEST_FLOOR: '523'
         run: |
           set -euo pipefail
 
@@ -103,6 +103,7 @@ jobs:
 
           ACTUAL_FILES="$(LC_ALL=C ls -1 regression/*.test.mjs | sort)"
           EXPECTED_FILES="$(printf '%s\n' \
+            regression/acceptance.test.mjs \
             regression/corrective-actions.test.mjs \
             regression/corrective-receipt.test.mjs \
             regression/evaluator-readiness.test.mjs \

@@ -63,6 +63,7 @@ export function loadControl(request) {
     ...pinnedOwnDir(runnerRoot, 'schemas'),
     'scripts/verify-runner.mjs',
     'scripts/verify-evidence.mjs',
+    'scripts/acceptance-gate.mjs',
     'schemas/evidence.schema.json',
   ];
   if (ownFiles.some(p => !ref.runner_files.some(e => e.path === p))) fail('CONTROL_DRIFT');

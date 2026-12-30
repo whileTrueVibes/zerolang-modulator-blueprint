@@ -15,6 +15,7 @@ import { BLUEPRINT_STEP_IDS } from '../../scripts/lib/evidence-verify.mjs';
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 export const verifierEntry = join(repoRoot, 'scripts/verify-evidence.mjs');
 const runnerEntry = join(repoRoot, 'scripts/verify-runner.mjs');
+const acceptanceEntry = join(repoRoot, 'scripts/acceptance-gate.mjs');
 
 export const SYNTH_CASES = Object.freeze([
   { name: 'empty', stdin_hex: '', stdout: '0\n', exit: 0 },
@@ -80,6 +81,11 @@ export function buildRepoRunnerFiles() {
         path: 'scripts/verify-evidence.mjs',
         mode: (lstatSync(verifierEntry).mode & 0o111) ? '100755' : '100644',
         sha256: digest(readFileSync(verifierEntry)),
+      },
+      {
+        path: 'scripts/acceptance-gate.mjs',
+        mode: (lstatSync(acceptanceEntry).mode & 0o111) ? '100755' : '100644',
+        sha256: digest(readFileSync(acceptanceEntry)),
       }
     );
   return runnerFiles;

@@ -1,0 +1,353 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zerolang-modulator-blueprint.local/schemas/acceptance.schema.json",
+  "title": "ZeroLang Modulator Blueprint Acceptance Gate Schema (v1)",
+  "description": "Draft 2020-12 JSON Schema definitions for M2.3 acceptance gate CLI and pure policy evaluator.",
+  "$defs": {
+    "uuid_lower": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "nullable_uuid_lower": {
+      "type": ["string", "null"],
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "git_oid": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 64,
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "nullable_git_oid": {
+      "type": ["string", "null"],
+      "minLength": 40,
+      "maxLength": 64,
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "sha256_hex": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nullable_sha256_hex": {
+      "type": ["string", "null"],
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "id_string": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9._:/@-]{1,128}$"
+    },
+    "nullable_id_string": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9._:/@-]{1,128}$"
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "nullable_evidence_relpath": {
+      "type": ["string", "null"],
+      "minLength": 50,
+      "maxLength": 50,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/manifest\\.json$"
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["blueprint", "published"]
+    },
+    "cli_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "run_id", "verdict", "reason", "exit_code", "evidence_relpath"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "run_id": { "$ref": "#/$defs/nullable_uuid_lower" },
+        "verdict": { "type": "string", "enum": ["ACCEPTED", "REJECTED", "BLOCKED", "USAGE"] },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "type": "integer", "enum": [0, 1, 2, 64] },
+        "evidence_relpath": { "$ref": "#/$defs/nullable_evidence_relpath" }
+      }
+    },
+    "verifier_cli_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "run_id", "verdict", "reason", "exit_code", "evidence_relpath"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "run_id": { "$ref": "#/$defs/nullable_uuid_lower" },
+        "verdict": { "type": "string", "enum": ["VERIFIED", "REJECTED", "BLOCKED", "USAGE"] },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "type": "integer", "enum": [0, 1, 2, 64] },
+        "evidence_relpath": { "$ref": "#/$defs/nullable_evidence_relpath" }
+      }
+    },
+    "policy_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "reason", "exit_code"],
+      "properties": {
+        "verdict": { "type": "string", "enum": ["ACCEPTED", "REJECTED", "BLOCKED"] },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "type": "integer", "enum": [0, 1, 2] }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version", "repository_id", "repo_id", "profile", "target",
+        "commit_oid", "tree_oid", "pr_id", "base_oid",
+        "policy_digest", "controls_digest", "toolchain_digest"
+      ],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "repository_id": { "$ref": "#/$defs/id_string" },
+        "repo_id": { "$ref": "#/$defs/id_string" },
+        "profile": { "$ref": "#/$defs/profile" },
+        "target": { "type": "string", "const": "merge" },
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "tree_oid": { "$ref": "#/$defs/git_oid" },
+        "pr_id": { "$ref": "#/$defs/nullable_id_string" },
+        "base_oid": { "$ref": "#/$defs/nullable_git_oid" },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "controls_digest": { "$ref": "#/$defs/sha256_hex" },
+        "toolchain_digest": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "local_evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "run_id", "manifest_digest", "repo_id", "profile", "commit_oid",
+        "control_id", "controls_digest", "toolchain_digest", "policy_digest",
+        "producer_kind", "verdict", "reason", "exit_code"
+      ],
+      "properties": {
+        "run_id": { "$ref": "#/$defs/uuid_lower" },
+        "manifest_digest": { "$ref": "#/$defs/sha256_hex" },
+        "repo_id": { "$ref": "#/$defs/id_string" },
+        "profile": { "$ref": "#/$defs/profile" },
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "control_id": { "$ref": "#/$defs/id_string" },
+        "controls_digest": { "$ref": "#/$defs/sha256_hex" },
+        "toolchain_digest": { "$ref": "#/$defs/sha256_hex" },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "producer_kind": { "type": "string", "enum": ["local", "ci"] },
+        "verdict": { "type": "string", "enum": ["VERIFIED", "REJECTED", "BLOCKED", "USAGE"] },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "type": "integer", "enum": [0, 1, 2, 64] }
+      }
+    },
+    "quorum_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "count"],
+      "properties": {
+        "role": { "$ref": "#/$defs/id_string" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 32 }
+      }
+    },
+    "policy_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_checks", "approved_baseline_digest",
+        "reviewer_quorum", "live_review_required", "permitted_workflows"
+      ],
+      "properties": {
+        "required_checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/id_string" }
+        },
+        "approved_baseline_digest": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "reviewer_quorum": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/quorum_rule" }
+        },
+        "live_review_required": { "type": "boolean" },
+        "permitted_workflows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/id_string" }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy_id", "policy_digest", "rules"],
+      "properties": {
+        "policy_id": { "$ref": "#/$defs/id_string" },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "rules": { "$ref": "#/$defs/policy_rules" }
+      }
+    },
+    "ci_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "producer_kind", "workflow_id", "check_id", "target_sha", "execution_sha",
+        "generation", "external_run_id", "attempt", "conclusion",
+        "manifest_digest", "baseline_digest", "controls_digest",
+        "toolchain_digest", "policy_digest", "repo_id", "profile"
+      ],
+      "properties": {
+        "producer_kind": { "$ref": "#/$defs/id_string" },
+        "workflow_id": { "$ref": "#/$defs/id_string" },
+        "check_id": { "$ref": "#/$defs/id_string" },
+        "target_sha": { "$ref": "#/$defs/git_oid" },
+        "execution_sha": { "$ref": "#/$defs/git_oid" },
+        "generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "external_run_id": { "$ref": "#/$defs/id_string" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "conclusion": {
+          "type": "string",
+          "enum": ["success", "failure", "queued", "in_progress", "cancelled", "timed_out", "setup_blocked", "unknown"]
+        },
+        "manifest_digest": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "baseline_digest": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "controls_digest": { "$ref": "#/$defs/sha256_hex" },
+        "toolchain_digest": { "$ref": "#/$defs/sha256_hex" },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "repo_id": { "$ref": "#/$defs/id_string" },
+        "profile": { "$ref": "#/$defs/profile" }
+      }
+    },
+    "ci_history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pagination_complete", "high_water_generation",
+        "registered_generations", "registered_run_ids", "fence"
+      ],
+      "properties": {
+        "pagination_complete": { "type": "boolean" },
+        "high_water_generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "registered_generations": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 128,
+          "items": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        },
+        "registered_run_ids": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/id_string" }
+        },
+        "fence": { "$ref": "#/$defs/id_string" }
+      }
+    },
+    "ci_bundle": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["observations", "history"],
+      "properties": {
+        "observations": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/ci_observation" }
+        },
+        "history": { "$ref": "#/$defs/ci_history" }
+      }
+    },
+    "review_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review_id", "reviewer_id", "role", "decision", "sequence",
+        "commit_oid", "manifest_digest", "generation", "external_run_id",
+        "attempt", "policy_digest", "controls_digest", "toolchain_digest",
+        "closed_warnings"
+      ],
+      "properties": {
+        "review_id": { "$ref": "#/$defs/id_string" },
+        "reviewer_id": { "$ref": "#/$defs/id_string" },
+        "role": { "$ref": "#/$defs/id_string" },
+        "decision": { "type": "string", "enum": ["approved", "rejected", "revoked"] },
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "manifest_digest": { "$ref": "#/$defs/sha256_hex" },
+        "generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "external_run_id": { "$ref": "#/$defs/id_string" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "controls_digest": { "$ref": "#/$defs/sha256_hex" },
+        "toolchain_digest": { "$ref": "#/$defs/sha256_hex" },
+        "closed_warnings": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/id_string" }
+        }
+      }
+    },
+    "live_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "warnings"],
+      "properties": {
+        "status": { "type": "string", "enum": ["complete", "incomplete", "unknown"] },
+        "warnings": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/id_string" }
+        }
+      }
+    },
+    "revalidation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["commit_oid", "generation", "fence", "review_sequence"],
+      "properties": {
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "fence": { "$ref": "#/$defs/id_string" },
+        "review_sequence": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    "policy_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version", "subject", "local_evidence", "policy",
+        "ci", "reviews", "live", "revalidation"
+      ],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "subject": { "$ref": "#/$defs/subject" },
+        "local_evidence": { "$ref": "#/$defs/local_evidence" },
+        "policy": { "$ref": "#/$defs/policy" },
+        "ci": { "$ref": "#/$defs/ci_bundle" },
+        "reviews": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/review_record" }
+        },
+        "live": { "$ref": "#/$defs/live_status" },
+        "revalidation": { "$ref": "#/$defs/revalidation" }
+      }
+    }
+  }
+}
