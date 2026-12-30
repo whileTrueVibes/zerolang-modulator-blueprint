@@ -142,8 +142,10 @@ resulting evidence bundle.
 - **Incompatibility with M2.1 evidence:** M2.1 provisional evidence uses an
   older layout and runner version and cannot be verified by `verify-evidence`.
 - **Pinned file changes:** Whenever any pinned file in `files` or `runner_files`
-  (including `schemas/` and `scripts/verify-evidence.mjs`) changes, a new
-  controls set must be reviewed and provisioned.
+  (including `schemas/`, `scripts/verify-evidence.mjs`, and
+  `scripts/acceptance-gate.mjs`) changes, a new controls set must be reviewed
+  and provisioned. See [verification-runner.md](verification-runner.md) for the
+  M2.3 acceptance gate and Thai Local Pilot runbook.
 - **Same-UID trust limit:** Because both the runner and verifier run under the
   same local OS user, a process or user with the same UID can modify or forge
   the entire evidence directory (including recomputing hashes and rewriting logs).

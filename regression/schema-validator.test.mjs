@@ -761,6 +761,10 @@ async function setupIsolatedControlFixture(t) {
   const verifierDst = join(runnerCopy, 'scripts/verify-evidence.mjs');
   copyFileSync(verifierSrc, verifierDst);
   chmodSync(verifierDst, (lstatSync(verifierSrc).mode & 0o111) ? 0o755 : 0o644);
+  const acceptanceSrc = join(repoRoot, 'scripts/acceptance-gate.mjs');
+  const acceptanceDst = join(runnerCopy, 'scripts/acceptance-gate.mjs');
+  copyFileSync(acceptanceSrc, acceptanceDst);
+  chmodSync(acceptanceDst, (lstatSync(acceptanceSrc).mode & 0o111) ? 0o755 : 0o644);
 
   const runnerFiles = inventory(join(runnerCopy, 'scripts/lib'))
     .map(e => ({ ...e, path: 'scripts/lib/' + e.path }))
@@ -775,6 +779,11 @@ async function setupIsolatedControlFixture(t) {
         path: 'scripts/verify-evidence.mjs',
         mode: (lstatSync(verifierDst).mode & 0o111) ? '100755' : '100644',
         sha256: digest(readFileSync(verifierDst)),
+      },
+      {
+        path: 'scripts/acceptance-gate.mjs',
+        mode: (lstatSync(acceptanceDst).mode & 0o111) ? '100755' : '100644',
+        sha256: digest(readFileSync(acceptanceDst)),
       }
     );
 

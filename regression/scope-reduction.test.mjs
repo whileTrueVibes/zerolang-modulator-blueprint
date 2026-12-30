@@ -16,6 +16,7 @@ import { createRunner } from '../scripts/verify-runner.mjs';
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const runnerEntry = join(repoRoot, 'scripts/verify-runner.mjs');
 const verifierEntry = join(repoRoot, 'scripts/verify-evidence.mjs');
+const acceptanceEntry = join(repoRoot, 'scripts/acceptance-gate.mjs');
 
 test('M2 scope: production CLI entry point blocks published with EVALUATOR_UNAVAILABLE exit 2 without invoking candidate tools', t => {
   const base = mkdtempSync(join(tmpdir(), 'm212-pub-block-'));
@@ -74,6 +75,11 @@ test('M2 scope: production CLI entry point blocks published with EVALUATOR_UNAVA
         path: 'scripts/verify-evidence.mjs',
         mode: (lstatSync(verifierEntry).mode & 0o111) ? '100755' : '100644',
         sha256: digest(readFileSync(verifierEntry)),
+      },
+      {
+        path: 'scripts/acceptance-gate.mjs',
+        mode: (lstatSync(acceptanceEntry).mode & 0o111) ? '100755' : '100644',
+        sha256: digest(readFileSync(acceptanceEntry)),
       }
     );
 

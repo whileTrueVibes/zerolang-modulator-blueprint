@@ -1,0 +1,180 @@
+name: advisory-regression
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  advisory-regression:
+    name: advisory-regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Run advisory offline regression
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha || github.workflow_ref }}
+          TEST_FLOOR: '533'
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$EXPECTED_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "Invalid EXPECTED_SHA format: $EXPECTED_SHA" >&2
+            exit 1
+          fi
+
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "HEAD SHA mismatch: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+            exit 1
+          fi
+
+          GIT_CFG="$(git config --list)"
+          if grep -qiE '(^|\.)(credential|extraheader)' <<<"$GIT_CFG"; then
+            echo "Unexpected credential or extraheader found in git config" >&2
+            exit 1
+          fi
+          unset GIT_CFG
+
+          NODE_BIN="$(command -v node)"
+          NODE_REAL="$(readlink -f "$NODE_BIN")"
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const lock = JSON.parse(fs.readFileSync("toolchain.lock.json", "utf8"));
+            if (process.version !== "v" + lock.node) {
+              console.error("Node version mismatch:", process.version, "expected v" + lock.node);
+              process.exit(1);
+            }
+            if (process.platform !== "linux" || process.arch !== "x64") {
+              console.error("Platform/arch mismatch:", process.platform, process.arch);
+              process.exit(1);
+            }
+            const actualDigest = crypto.createHash("sha256").update(fs.readFileSync(process.execPath)).digest("hex");
+            if (actualDigest !== lock.sha256.node) {
+              console.error("Node binary sha256 mismatch:", actualDigest, "expected", lock.sha256.node);
+              process.exit(1);
+            }
+          '
+
+          ISO_ROOT="${RUNNER_TEMP}/advisory-iso"
+          rm -rf "$ISO_ROOT"
+          ISO_HOME="${ISO_ROOT}/home"
+          ISO_TMP="${ISO_ROOT}/tmp"
+          ISO_BIN="${ISO_ROOT}/bin"
+          mkdir -p "$ISO_HOME" "$ISO_TMP" "$ISO_BIN"
+          chmod 0700 "$ISO_ROOT" "$ISO_HOME" "$ISO_TMP" "$ISO_BIN"
+          ln -s "$NODE_REAL" "${ISO_BIN}/node"
+
+          ISO_PATH="${ISO_BIN}:/usr/bin:/bin"
+          if env -i PATH="$ISO_PATH" sh -c 'command -v npm >/dev/null 2>&1 || command -v zero >/dev/null 2>&1 || command -v modulator >/dev/null 2>&1'; then
+            ISO_SYSBIN="${ISO_ROOT}/sysbin"
+            mkdir -p "$ISO_SYSBIN"
+            chmod 0700 "$ISO_SYSBIN"
+            for tool in sh bash git env cat rm mkdir chmod rmdir ln ls cp mv touch grep sed awk head tail wc sort diff dirname basename realpath uname id ps kill sleep; do
+              if tool_path="$(PATH=/usr/bin:/bin command -v "$tool" 2>/dev/null)"; then
+                ln -s "$tool_path" "${ISO_SYSBIN}/${tool}"
+              fi
+            done
+            ISO_PATH="${ISO_BIN}:${ISO_SYSBIN}"
+          fi
+
+          if env -i PATH="$ISO_PATH" sh -c 'command -v npm >/dev/null 2>&1 || command -v zero >/dev/null 2>&1 || command -v modulator >/dev/null 2>&1'; then
+            echo "Forbidden tool (npm, zero, or modulator) found on isolated PATH" >&2
+            exit 1
+          fi
+
+          ACTUAL_FILES="$(LC_ALL=C ls -1 regression/*.test.mjs | sort)"
+          EXPECTED_FILES="$(printf '%s\n' \
+            regression/acceptance.test.mjs \
+            regression/corrective-actions.test.mjs \
+            regression/corrective-receipt.test.mjs \
+            regression/evaluator-readiness.test.mjs \
+            regression/evidence.test.mjs \
+            regression/gate-protection.test.mjs \
+            regression/process-ownership.test.mjs \
+            regression/public-results.test.mjs \
+            regression/raw-receipt.test.mjs \
+            regression/review-contract.test.mjs \
+            regression/review-subprocess.test.mjs \
+            regression/runner.test.mjs \
+            regression/schema-validator.test.mjs \
+            regression/scope-reduction.test.mjs)"
+          if [ "$ACTUAL_FILES" != "$EXPECTED_FILES" ]; then
+            echo "Test file inventory mismatch!" >&2
+            echo "Expected:" >&2
+            echo "$EXPECTED_FILES" >&2
+            echo "Actual:" >&2
+            echo "$ACTUAL_FILES" >&2
+            exit 1
+          fi
+
+          TAP_FILE="${ISO_ROOT}/regression.tap"
+          rc=0
+          env -i \
+            PATH="$ISO_PATH" \
+            HOME="$ISO_HOME" \
+            TMPDIR="$ISO_TMP" \
+            LANG=C \
+            LC_ALL=C \
+            node --test --test-isolation=none --test-reporter=tap regression/*.test.mjs > "$TAP_FILE" || rc=$?
+
+          cat "$TAP_FILE"
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
+          COUNTS="$(node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.argv[1], "utf8");
+            const floor = Number(process.argv[2]);
+            const getCount = key => {
+              const m = tap.match(new RegExp("^# " + key + " (\\d+)$", "m"));
+              return m ? Number(m[1]) : null;
+            };
+            const tests = getCount("tests");
+            const pass = getCount("pass");
+            const fail = getCount("fail");
+            const cancelled = getCount("cancelled");
+            const skipped = getCount("skipped");
+            const todo = getCount("todo");
+            if ([tests, pass, fail, cancelled, skipped, todo].some(v => v === null)) {
+              console.error("Missing TAP summary count(s)");
+              process.exit(1);
+            }
+            if (tests < floor || pass !== tests || fail !== 0 || cancelled !== 0 || skipped !== 0 || todo !== 0) {
+              console.error("TAP verification failed:", { tests, pass, fail, cancelled, skipped, todo, floor });
+              process.exit(1);
+            }
+            console.log(`${pass}/${tests}`);
+          ' "$TAP_FILE" "$TEST_FLOOR")"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Advisory Offline Regression"
+              echo "- **Status:** Advisory signal only — not merge authority, not VERIFIED/LOCAL_ONLY, not ACCEPTED"
+              echo "- **Commit SHA:** \`${ACTUAL_SHA}\`"
+              echo "- **Workflow SHA:** \`${WORKFLOW_SHA}\`"
+              echo "- **Node / OS:** \`$(node -v)\` / \`$(uname -s)-$(uname -m)\`"
+              echo "- **Tests:** \`${COUNTS}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
