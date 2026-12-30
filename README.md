@@ -4,13 +4,37 @@
 ![Node.js 22.19 or later](https://img.shields.io/badge/Node.js-%E2%89%A522.19-257447?style=flat-square)
 ![Bootstrap with Bash](https://img.shields.io/badge/bootstrap-Bash-344155?style=flat-square)
 
-**Give your coding agent a clear definition of done for machine code.** Describe the behavior in plain English, publish the bytes with [ZeroLang](https://zerolang.ai/), and use [PathGuided Modulator](https://github.com/PathGuided/modulator) to require a passing verification run before the agent finishes.
+**From plain-English intent to verified machine code, with an evidence-driven workflow for AI coding agents.**
 
-[Quickstart](#quickstart) · [First publication](#first-publication) · [Verification](#verification) · [Troubleshooting](#troubleshooting) · **[คู่มือภาษาไทย](GUIDE-TH.md)**
+Build Linux x86-64 programs by writing machine-code bytes directly. This project blueprint combines [ZeroLang](https://zerolang.ai/) for publishing executable revisions with [PathGuided Modulator](https://github.com/PathGuided/modulator) for guiding your coding agent through verification before it finishes.
 
-| You edit | ZeroLang publishes | Modulator checks |
-| --- | --- | --- |
-| `spec-intent.md`, `tests.json`, `leaf.hex` | A revision with the executable, intent, tests and receipt | Whether the verification command passed for the current Git HEAD |
+[**Get started**](#quickstart) · [How it works](#how-it-works) · [Benchmark](#benchmark) · [Verification](#verification) · [Troubleshooting](#troubleshooting) · [คู่มือภาษาไทย](GUIDE-TH.md)
+
+## Why use this blueprint?
+
+- **Make intent executable.** Define behavior in plain English, add test cases, and author the x86-64 machine-code bytes directly.
+- **Give your agent a definition of done.** Check published bytes, receipt integrity, lint results, full verification, and actual test execution through one command.
+- **Catch premature completion.** Modulator's runtime rules can prompt an agent to continue when required checks are still missing.
+- **Review the evidence.** The local verification runner and evidence verifier provide a reproducible record tied to a specific Git revision.
+
+### One experiment. A striking difference.
+
+| ZeroLang alone | ZeroLang + Modulator |
+| :---: | :---: |
+| **0 / 16** holdout cases passed | **16 / 16** holdout cases passed |
+
+Both runs used the same `flash_lite` model and task. This single A/B comparison motivated the blueprint's verification rules. [Explore the experiment and grader](#benchmark).
+
+## How it works
+
+| Stage | What happens |
+| --- | --- |
+| **1. Specify** | Describe the expected behavior in `spec-intent.md` and define cases in `tests.json`. |
+| **2. Implement** | Write the machine-code bytes in `leaf.hex`. |
+| **3. Publish** | ZeroLang creates an executable revision with its intent, tests and receipt. |
+| **4. Verify** | Run `npm test` to check the published result. Modulator helps the agent complete the required workflow. |
+
+**Current status:** v0.2.0 with local verification and advisory CI. Trusted CI acceptance and verification of published projects through the acceptance runner are planned for M3. See the [local pilot guide](docs/verification-runner.md) and [acceptance results](docs/m2-acceptance-results-th.md) (Thai).
 
 ## Quickstart
 
