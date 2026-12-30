@@ -155,6 +155,10 @@ export function buildSyntheticStepLogs({
       },
     },
     verified_ranges: 1,
+    waived_ranges: 0,
+    ranges: [
+      { range_id: 'leaf_main', ok: true },
+    ],
     ...(requireAudit ? {
       audit: {
         ok: true,

@@ -410,11 +410,20 @@ function recomputeBlueprint24Steps({ manifest, ref, artifactMap, checks, current
   if (
     auditJson.project !== checks.demo_project_path ||
     auditJson.verified_ranges !== ref.policy.verified_ranges ||
-    auditJson.elf?.elf?.sha256 !== rec.revision
+    auditJson.waived_ranges !== 0 ||
+    auditJson.elf?.ok !== true ||
+    auditJson.elf?.elf?.sha256 !== rec.revision ||
+    !Array.isArray(auditJson.ranges) ||
+    auditJson.ranges.length !== ref.policy.verified_ranges ||
+    !auditJson.ranges.every(r => r && typeof r === 'object' && !Array.isArray(r) && r.ok === true)
   ) {
     fail('EVIDENCE_MISMATCH', 1);
   }
-  if (auditAvailable && auditJson.audit?.project !== checks.demo_project_path) {
+  if (auditAvailable && (
+    auditJson.audit.project !== checks.demo_project_path ||
+    auditJson.audit.ok !== true ||
+    auditJson.audit.total_exceptions !== 0
+  )) {
     fail('EVIDENCE_MISMATCH', 1);
   }
   if (Object.hasOwn(recRaw, 'envelope_digest') && auditJson.elf?.elf?.envelope?.sha256 !== recRaw.envelope_digest) {

@@ -5,6 +5,7 @@ import {
   rmSync, renameSync, existsSync, lstatSync, readdirSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createEvidenceVerifier, verifyEvidence } from '../scripts/lib/evidence-verify.mjs';
 import { readRegularFileBounded, EVIDENCE_LIMITS } from '../scripts/lib/evidence-io.mjs';
@@ -1062,4 +1063,604 @@ test('Phase 4 isolated single-check guards: commit_oid-only SHA_MISMATCH, same-s
     [manifest.steps[0], manifest.steps[1]] = [manifest.steps[1], manifest.steps[0]];
   });
   assertCliShape(runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+// ============================================================================
+// M2.2 Closeout §2.1 & §2.2: Table-driven guard mutation coverage tests
+// ============================================================================
+test('M2.2 §2.2 general step metadata, refs, and missing log artifacts', t => {
+  const cases = [
+    {
+      name: 'normal step exit_code=1',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'version-npm').exit_code = 1; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'normal step reason non-null',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'version-npm').reason = 'EXPECTED_FAILURE'; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'normal step expected_failure=true',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'version-npm').expected_failure = true; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'placeholder reason null',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'placeholder').reason = null; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'placeholder expected_failure=false',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'placeholder').expected_failure = false; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale exit_code=0',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'stale').exit_code = 0; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale reason null',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'stale').reason = null; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale expected_failure=false',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'stale').expected_failure = false; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stdout_ref points to another step log',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'version-npm').stdout_ref = 'steps/version-zero/stdout.log'; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stderr_ref points to another step log',
+      mutate: ({ manifest }) => { manifest.steps.find(s => s.id === 'version-npm').stderr_ref = 'steps/version-zero/stderr.log'; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'step log missing from artifacts array',
+      mutate: ({ removeArtifact }) => { removeArtifact('steps/version-npm/stdout.log'); },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step stderr log missing from artifacts array',
+      mutate: ({ removeArtifact }) => { removeArtifact('steps/version-npm/stderr.log'); },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'passing run missing step 24',
+      mutate: ({ manifest, removeArtifact }) => {
+        manifest.steps.pop();
+        removeArtifact('steps/demo-sha/stdout.log');
+        removeArtifact('steps/demo-sha/stderr.log');
+      },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step count exceeds 24',
+      mutate: ({ manifest, addArtifact }) => {
+        addArtifact('steps/extra-25/stdout.log', '');
+        addArtifact('steps/extra-25/stderr.log', '');
+        manifest.steps.push({
+          ...manifest.steps[0],
+          id: 'extra-25',
+          check_id: 'extra-25',
+          stdout_ref: 'steps/extra-25/stdout.log',
+          stderr_ref: 'steps/extra-25/stderr.log',
+        });
+      },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step check_id mismatch',
+      mutate: ({ manifest }) => { manifest.steps[0].check_id = 'version-zero'; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'step signal non-null',
+      mutate: ({ manifest }) => { manifest.steps[0].signal = 'SIGTERM'; },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'bootstrap missing Ready line',
+      mutate: ({ readRaw, writeRaw }) => {
+        const lines = readRaw('steps/bootstrap/stdout.log').split('\n').filter(l => !l.startsWith('Ready!'));
+        writeRaw('steps/bootstrap/stdout.log', lines.join('\n'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'bootstrap missing approved line',
+      mutate: ({ readRaw, writeRaw }) => {
+        const lines = readRaw('steps/bootstrap/stdout.log').split('\n').filter(l => !l.startsWith('approved:'));
+        writeRaw('steps/bootstrap/stdout.log', lines.join('\n'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'bootstrap Ready path mismatch',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/bootstrap/stdout.log', readRaw('steps/bootstrap/stdout.log').replace('Ready! Project initialized at: ' + '/tmp/zero-runner-synth/project', 'Ready! Project initialized at: /tmp/other/project'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'bootstrap approved path mismatch',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/bootstrap/stdout.log', readRaw('steps/bootstrap/stdout.log').replace('approved: zerolang-verified-workflow @ /tmp/zero-runner-synth/project', 'approved: zerolang-verified-workflow @ /tmp/other/project'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'validate-agy wrong version',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/validate-agy/stdout.log', readRaw('steps/validate-agy/stdout.log').replace('0.2.0', '0.1.9'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'validate-agy wrong adapter',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/validate-agy/stdout.log', readRaw('steps/validate-agy/stdout.log').replace('adapter: agy', 'adapter: codex'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'validate-codex wrong version',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/validate-codex/stdout.log', readRaw('steps/validate-codex/stdout.log').replace('0.2.0', '0.1.9'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'validate-codex wrong adapter',
+      mutate: ({ readRaw, writeRaw }) => {
+        writeRaw('steps/validate-codex/stdout.log', readRaw('steps/validate-codex/stdout.log').replace('adapter: codex', 'adapter: agy'));
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'verify-leaf ok=false',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/verify-leaf/stdout.log'); j.ok = false; writeJson('steps/verify-leaf/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'verify-leaf wrong code',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/verify-leaf/stdout.log'); j.code = 'invalid'; writeJson('steps/verify-leaf/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'verify-leaf bad leaf.sha256',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/verify-leaf/stdout.log'); j.leaf.sha256 = 'bad'; writeJson('steps/verify-leaf/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'verify-leaf leaf.bytes=0',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/verify-leaf/stdout.log'); j.leaf.bytes = 0; writeJson('steps/verify-leaf/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'verify-leaf non-JSON stdout',
+      mutate: ({ writeRaw }) => { writeRaw('steps/verify-leaf/stdout.log', 'not-json\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'fmt ok=false',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/fmt/stdout.log'); j.ok = false; writeJson('steps/fmt/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'fmt wrong code',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/fmt/stdout.log'); j.code = 'format-error'; writeJson('steps/fmt/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'fmt wrong file',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/fmt/stdout.log'); j.file = '/tmp/other/leaf.hex'; writeJson('steps/fmt/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'fmt wrong bytes',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/fmt/stdout.log'); j.bytes += 1; writeJson('steps/fmt/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'lint ok=false',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/lint/stdout.log'); j.ok = false; writeJson('steps/lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'lint wrong code',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/lint/stdout.log'); j.code = 'lint-dirty'; writeJson('steps/lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'lint wrong file',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/lint/stdout.log'); j.file = '/tmp/other/leaf.hex'; writeJson('steps/lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'lint problems non-empty',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/lint/stdout.log'); j.problems = ['bad']; writeJson('steps/lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'lint problems non-array',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/lint/stdout.log'); j.problems = 0; writeJson('steps/lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale-lint ok=false',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/stale-lint/stdout.log'); j.ok = false; writeJson('steps/stale-lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale-lint wrong code',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/stale-lint/stdout.log'); j.code = 'lint-dirty'; writeJson('steps/stale-lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale-lint wrong file',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/stale-lint/stdout.log'); j.file = '/tmp/other/stale/leaf.hex'; writeJson('steps/stale-lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'stale-lint problems non-empty',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/stale-lint/stdout.log'); j.problems = ['bad']; writeJson('steps/stale-lint/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish used_length wrong',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.used_length += 1; writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish case ok=false',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.cases[0].ok = false; writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish case wrong length',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.cases.pop(); writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish verified_ranges count wrong',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.verified_ranges = ['leaf_main', 'extra']; writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish wrong range name',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.range = 'other_range'; writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'publish revision mismatch vs receipt',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log'); j.revision = 'sha256:' + 'a'.repeat(64); writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'npm-test Unpublished edits in stderr',
+      mutate: ({ writeRaw }) => { writeRaw('steps/npm-test/stderr.log', 'Unpublished edits detected\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'npm-test JSON not last line',
+      mutate: ({ readRaw, writeRaw }) => { writeRaw('steps/npm-test/stdout.log', readRaw('steps/npm-test/stdout.log') + 'trailing text\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'npm-test two JSON lines in stdout',
+      mutate: ({ readRaw, writeRaw }) => {
+        const lines = readRaw('steps/npm-test/stdout.log').trimEnd().split('\n');
+        writeRaw('steps/npm-test/stdout.log', lines.join('\n') + '\n' + lines.at(-1) + '\n');
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'gate-full Unpublished edits in stderr',
+      mutate: ({ writeRaw }) => { writeRaw('steps/gate-full/stderr.log', 'Unpublished edits detected\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'gate-compact Unpublished edits in stderr',
+      mutate: ({ writeRaw }) => { writeRaw('steps/gate-compact/stderr.log', 'Unpublished edits detected\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'gate-after-commit Unpublished edits in stderr',
+      mutate: ({ writeRaw }) => { writeRaw('steps/gate-after-commit/stderr.log', 'Unpublished edits detected\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo-add has stdout output',
+      mutate: ({ writeRaw }) => { writeRaw('steps/demo-add/stdout.log', 'added\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo-add has stderr output',
+      mutate: ({ writeRaw }) => { writeRaw('steps/demo-add/stderr.log', 'warning\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo-commit has stdout output',
+      mutate: ({ writeRaw }) => { writeRaw('steps/demo-commit/stdout.log', '[main abc] msg\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo-commit has stderr output',
+      mutate: ({ writeRaw }) => { writeRaw('steps/demo-commit/stderr.log', 'warning\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo-sha invalid OID',
+      mutate: ({ writeRaw }) => { writeRaw('steps/demo-sha/stdout.log', 'not-a-sha\n'); },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'passing run clean_before=false',
+      mutate: ({ manifest }) => { manifest.source.clean_before = false; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'passing run clean_after=false',
+      mutate: ({ manifest }) => { manifest.source.clean_after = false; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'passing run demo_commit_oid=null',
+      mutate: ({ manifest }) => { manifest.source.demo_commit_oid = null; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step started_utc invalid calendar date',
+      mutate: ({ manifest }) => { manifest.steps[0].started_utc = '2026-02-30T10:00:00.000Z'; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step finished_utc invalid calendar date',
+      mutate: ({ manifest }) => { manifest.steps[0].finished_utc = '2026-02-30T10:00:05.000Z'; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'manifest finished_utc invalid calendar date',
+      mutate: ({ manifest }) => { manifest.finished_utc = '2026-13-01T10:00:05.000Z'; },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'step stdout log invalid UTF-8',
+      mutate: ({ writeRaw }) => { writeRaw('steps/version-npm/stdout.log', Buffer.from([0x31, 0xff, 0x0a])); },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      name: 'inputs.json input_digest mismatch',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('inputs.json'); j.input_digest = 'f'.repeat(64); writeJson('inputs.json', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+  ];
+
+  for (const tc of cases) {
+    const ctx = createSyntheticEnvironment(t);
+    tamperAndRehash(ctx.bundle.runDir, tc.mutate);
+    const res = runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence);
+    assert.equal(res.cli.verdict, tc.expected[0], `${tc.name}: got ${JSON.stringify(res.cli)}`);
+    assertCliShape(res.cli, tc.expected[0], tc.expected[1], tc.expected[2]);
+  }
+});
+
+test('M2.2 §2.1 & §2.2 nested audit checks (re-hashed) return EVIDENCE_MISMATCH (1)', t => {
+  const cases = [
+    ['elf.ok false', a => { a.elf.ok = false; }],
+    ['elf.ok missing', a => { delete a.elf.ok; }],
+    ['elf.ok string', a => { a.elf.ok = 'true'; }],
+    ['ranges missing', a => { delete a.ranges; }],
+    ['ranges non-array', a => { a.ranges = { leaf_main: { ok: true } }; }],
+    ['ranges wrong length (0)', a => { a.ranges = []; }],
+    ['ranges wrong length (2)', a => { a.ranges = [{ range_id: 'leaf_main', ok: true }, { range_id: 'extra', ok: true }]; }],
+    ['ranges element ok=false', a => { a.ranges = [{ range_id: 'leaf_main', ok: false }]; }],
+    ['ranges element ok missing', a => { a.ranges = [{ range_id: 'leaf_main' }]; }],
+    ['ranges element null', a => { a.ranges = [null]; }],
+    ['waived_ranges missing', a => { delete a.waived_ranges; }],
+    ['waived_ranges 1', a => { a.waived_ranges = 1; }],
+    ['waived_ranges string', a => { a.waived_ranges = '0'; }],
+    ['audit.ok false', a => { a.audit.ok = false; }],
+    ['audit.ok missing', a => { delete a.audit.ok; }],
+    ['audit.ok string', a => { a.audit.ok = 'true'; }],
+    ['audit.total_exceptions 1', a => { a.audit.total_exceptions = 1; }],
+    ['audit.total_exceptions missing', a => { delete a.audit.total_exceptions; }],
+    ['audit.total_exceptions string', a => { a.audit.total_exceptions = '0'; }],
+    ['audit.project mismatch', a => { a.audit.project = '/tmp/other/project'; }],
+    ['top-level project mismatch', a => { a.project = '/tmp/other/project'; }],
+    ['verified_ranges mismatch', a => { a.verified_ranges = 2; }],
+    ['envelope digest mismatch', a => { a.elf.elf.envelope.sha256 = 'sha256:' + 'f'.repeat(64); }],
+    ['leaf_main used_length mismatch', a => { a.elf.elf.regions.find(r => r.range_id === 'leaf_main').used_length += 1; }],
+  ];
+
+  for (const [name, mutateAudit] of cases) {
+    const ctx = createSyntheticEnvironment(t);
+    tamperAndRehash(ctx.bundle.runDir, ({ readJson, writeJson }) => {
+      const a = readJson('steps/audit/stdout.log');
+      mutateAudit(a);
+      writeJson('steps/audit/stdout.log', a);
+    });
+    const res = runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence);
+    assertCliShape(res.cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+  }
+});
+
+test('M2.2 §2.2 failed-run stop-point and contradiction guards', t => {
+  const cases = [
+    {
+      name: 'clean_after=true with head_after mismatch',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'INPUT_CHANGED', exit_code: 1 },
+        sourceOverride: { clean_after: true, head_after: 'f'.repeat(40) },
+        stepCount: 0, includeInputs: false, includeEnv: false, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo_commit_oid non-null when steps < 24',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        sourceOverride: { clean_after: false, head_after: null, demo_commit_oid: SYNTH_DEMO_COMMIT },
+        stepCount: 23, includeInputs: true, includeEnv: true, includeDemoBefore: true, includeDemoPublic: true, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'checks.json demo_commit_oid differs from manifest',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'INPUT_CHANGED', exit_code: 1 },
+        sourceOverride: { clean_after: false, head_after: null, demo_commit_oid: 'c'.repeat(40) },
+        stepCount: 24, checksShape: 'details',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'steps > 0 without environment.json',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        stepCount: 1, includeInputs: true, includeEnv: false, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo/current-before.json before step 12',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        stepCount: 11, includeInputs: true, includeEnv: true, includeDemoBefore: true, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo/current-before.json without environment.json',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        stepCount: 12, includeInputs: true, includeEnv: false, includeDemoBefore: true, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo/public.json without demo/current-before.json',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        stepCount: 17, includeInputs: true, includeEnv: true, includeDemoBefore: false, includeDemoPublic: true, includeDemoAfter: false, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'demo/current-after.json without demo/public.json',
+      opts: {
+        mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+        stepCount: 24, includeInputs: true, includeEnv: true, includeDemoBefore: true, includeDemoPublic: false, includeDemoAfter: true, checksShape: 'result',
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+  ];
+
+  for (const tc of cases) {
+    const ctx = createSyntheticEnvironment(t);
+    writeSyntheticBundle({
+      evidenceRoot: ctx.evidenceRoot,
+      runId: ctx.runId,
+      sha: ctx.sha,
+      treeOid: ctx.treeOid,
+      commitEntries: ctx.commitEntries,
+      inputDigest: ctx.inputDigest,
+      reference: ctx.reference,
+      controlsDigest: ctx.controlsDigest,
+      ...tc.opts,
+    });
+    const res = runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence);
+    assertCliShape(res.cli, tc.expected[0], tc.expected[1], tc.expected[2]);
+  }
+});
+
+test('M2.2 §2.2 IO guards: symlink evidence_root, FIFO in runDir, and total run size > 64 MiB', t => {
+  // 1. evidence_root is a symlink -> INVALID_PATH (1)
+  const ctx1 = createSyntheticEnvironment(t);
+  const movedEv = join(ctx1.base, 'evidence-real');
+  renameSync(ctx1.evidenceRoot, movedEv);
+  symlinkSync(movedEv, ctx1.evidenceRoot);
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'INVALID_PATH', 1);
+
+  // 2. FIFO inside run directory -> INVALID_PATH (1)
+  const ctx2 = createSyntheticEnvironment(t);
+  const fifoPath = join(ctx2.bundle.runDir, 'evil.fifo');
+  const mkfifo = spawnSync('mkfifo', ['-m', '600', fifoPath]);
+  assert.equal(mkfifo.status, 0, `mkfifo failed: ${mkfifo.stderr}`);
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'INVALID_PATH', 1);
+
+  // 3. Total run bytes > 64 MiB -> EVIDENCE_INCOMPLETE (2)
+  const ctx3 = createSyntheticEnvironment(t);
+  const padChunk = Buffer.alloc(1950 * 1024, 0x0a);
+  tamperAndRehash(ctx3.bundle.runDir, ({ manifest, readRaw, writeRaw }) => {
+    // 35 step logs * ~1.95 MiB each ≈ 68.25 MiB > 64 MiB, while each file < 2 MiB
+    let count = 0;
+    for (const s of manifest.steps) {
+      if (count >= 35) break;
+      const cur = readRaw(s.stderr_ref);
+      writeRaw(s.stderr_ref, Buffer.concat([Buffer.from(cur, 'utf8'), padChunk]));
+      count++;
+      if (count >= 35) break;
+      const curOut = readRaw(s.stdout_ref);
+      if (Buffer.byteLength(curOut) + padChunk.length <= 2 * 1024 * 1024) {
+        writeRaw(s.stdout_ref, Buffer.concat([Buffer.from(curOut, 'utf8'), padChunk]));
+        count++;
+      }
+    }
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'BLOCKED', 'EVIDENCE_INCOMPLETE', 2);
 });
