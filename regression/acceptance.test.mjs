@@ -991,3 +991,5 @@ test('R5 module import: importing verify-runner.mjs and verify-evidence.mjs does
   assert.equal(lines.length, 1, `Expected only module marker output, got: ${res.stdout}`);
   assert.deepEqual(JSON.parse(lines[0]), { runner: 'function', verifier: 'function' });
 });
+
+test('red control: this test must fail', () => { assert.fail('intentional red control'); });
