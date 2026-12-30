@@ -757,6 +757,10 @@ async function setupIsolatedControlFixture(t) {
   const runnerDst = join(runnerCopy, 'scripts/verify-runner.mjs');
   copyFileSync(runnerSrc, runnerDst);
   chmodSync(runnerDst, (lstatSync(runnerSrc).mode & 0o111) ? 0o755 : 0o644);
+  const verifierSrc = join(repoRoot, 'scripts/verify-evidence.mjs');
+  const verifierDst = join(runnerCopy, 'scripts/verify-evidence.mjs');
+  copyFileSync(verifierSrc, verifierDst);
+  chmodSync(verifierDst, (lstatSync(verifierSrc).mode & 0o111) ? 0o755 : 0o644);
 
   const runnerFiles = inventory(join(runnerCopy, 'scripts/lib'))
     .map(e => ({ ...e, path: 'scripts/lib/' + e.path }))
@@ -766,6 +770,11 @@ async function setupIsolatedControlFixture(t) {
         path: 'scripts/verify-runner.mjs',
         mode: (lstatSync(runnerDst).mode & 0o111) ? '100755' : '100644',
         sha256: digest(readFileSync(runnerDst)),
+      },
+      {
+        path: 'scripts/verify-evidence.mjs',
+        mode: (lstatSync(verifierDst).mode & 0o111) ? '100755' : '100644',
+        sha256: digest(readFileSync(verifierDst)),
       }
     );
 
@@ -822,9 +831,9 @@ async function setupIsolatedControlFixture(t) {
   return { base, runnerCopy, reference, writeRef, loadControl: mod.loadControl, request };
 }
 
-test('loadControl passes with pinned schemas/** and does not yet require scripts/verify-evidence.mjs', async t => {
+test('loadControl passes with pinned schemas/** and scripts/verify-evidence.mjs', async t => {
   const ctx = await setupIsolatedControlFixture(t);
-  assert.equal(ctx.reference.runner_files.some(e => e.path === 'scripts/verify-evidence.mjs'), false);
+  assert.equal(ctx.reference.runner_files.some(e => e.path === 'scripts/verify-evidence.mjs'), true);
   const loaded = ctx.loadControl(ctx.request);
   assert.equal(loaded.repo_id, 'synthetic-repo');
 });
