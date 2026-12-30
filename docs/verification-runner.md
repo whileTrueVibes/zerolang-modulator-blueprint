@@ -53,15 +53,20 @@ ls -la /home/USER/.config/zero-blueprint/controls/<control-id>/reference.json
 
 ### Prompt ตัวอย่างสำหรับสั่ง Agent
 
-> "สร้างโปรแกรม `double-length` ใน `/tmp/pilot-demo` ที่รับไบต์จาก stdin แล้วพิมพ์ผลคูณสองของความยาวไบต์เป็นเลขฐานสิบตามด้วยขึ้นบรรทัดใหม่ แก้เฉพาะ `spec-intent.md`, `tests.json` (กรณี `empty`, `ascii`, `thai`) และ `leaf.hex` ห้ามใช้คอมไพเลอร์สร้าง machine code จากนั้นรัน `zero verify-leaf`, `zero fmt`, `zero lint`, `zero write`, และ `node scripts/zero-gate.mjs`"
+> "สร้างโปรแกรม `double-length` ใน `$DEMO_DIR` (พาธเดียวกับขั้นตอนด้านล่าง) ที่รับไบต์จาก stdin แล้วพิมพ์ผลคูณสองของความยาวไบต์เป็นเลขฐานสิบตามด้วยขึ้นบรรทัดใหม่ แก้เฉพาะ `spec-intent.md`, `tests.json` (กรณี `empty`, `ascii`, `thai`) และ `leaf.hex` ห้ามใช้คอมไพเลอร์สร้าง machine code จากนั้นรัน `zero verify-leaf`, `zero fmt`, `zero lint`, `zero write`, และ `node scripts/zero-gate.mjs`"
 
 ### ขั้นตอนซ้อมในโฟลเดอร์ชั่วคราว
 
+> **คำเตือนก่อนรัน `init-zerolang-modulator.sh`:** สคริปต์นี้ไม่รับ directory ที่มีอยู่แล้ว (ต้องส่งพาธลูกที่ยังไม่มีอยู่จริง) และจะเพิ่มการอนุมัติ (approval) ลงใน trust store จริงที่ `/home/USER/.local/state/modulator/trust-store.json` เมื่อซ้อมเสร็จให้ถอนสิทธิ์ด้วยคำสั่ง `modulator trust revoke` ด้านล่างทุกครั้ง
+
 ```bash
-# เตรียมโฟลเดอร์ demo ชั่วคราวและเริ่มต้นโปรเจกต์
-DEMO_DIR="$(mktemp -d /tmp/pilot-demo-XXXXXX)"
+# เตรียมโฟลเดอร์รากชั่วคราว แล้วชี้ DEMO_DIR ไปยังพาธลูกที่ยังไม่ถูกสร้าง
+DEMO_ROOT="$(mktemp -d /tmp/pilot-demo-XXXXXX)"
+DEMO_DIR="$DEMO_ROOT/demo"
 bash /home/USER/src/zerolang-modulator-blueprint/scripts/init-zerolang-modulator.sh "$DEMO_DIR"
 cd "$DEMO_DIR"
+
+# หมายเหตุ: ก่อนรัน zero write ตัว gate (node scripts/zero-gate.mjs) จะปฏิเสธโปรเจกต์ใหม่ ซึ่งเป็นพฤติกรรมที่ถูกต้อง
 
 # หลัง agent แก้ spec-intent.md, tests.json, leaf.hex แล้ว:
 zero verify-leaf --file leaf.hex
@@ -69,9 +74,15 @@ zero fmt --file leaf.hex
 zero lint --file leaf.hex
 zero write --project . --range leaf_main --leaf-file leaf.hex --intent-file spec-intent.md --tests-file tests.json
 
-# ตรวจ diff และรัน gate
+# ตรวจ diff และไฟล์ที่เพิ่งสร้าง (git diff ไม่แสดง revisions/<id>/ ที่เพิ่งสร้าง ให้ใช้ git status --short ร่วมด้วย)
+git status --short
 git diff
 node scripts/zero-gate.mjs
+# ผลที่คาดของ gate ต้องมี: "ok":true, "recorded_cases":3, "receipt":"verified"
+
+# เมื่อซ้อมเสร็จ ให้ถอน approval ออกจาก trust store จริง และลบโฟลเดอร์ชั่วคราว
+modulator trust revoke zerolang-verified-workflow --repo "$DEMO_DIR"
+rm -rf "$DEMO_ROOT"
 ```
 
 ผลทดสอบสาธารณะ (`tests.json`) ที่ควรตรวจครบ 3 กรณี:
@@ -95,16 +106,18 @@ tail -n 10 /tmp/regression.tap
 npm test
 echo "npm test exit=$?"
 
-# 3. [สำหรับผู้รีวิวเมื่อมี controls จริง] รัน verify-runner
-node scripts/verify-runner.mjs \
+# 3. [สำหรับผู้รีวิวเมื่อมี controls จริง] รัน verify-runner ด้วย path จริง (ห้ามเรียกผ่าน symlink)
+#    หมายเหตุ: หาก stdout ว่างให้ถือว่าไม่ผ่านแม้ exit code เป็น 0
+node /home/USER/src/zerolang-modulator-blueprint/scripts/verify-runner.mjs \
   --repo /home/USER/src/zerolang-modulator-blueprint \
   --profile blueprint \
   --sha <commit-oid> \
   --control <control-id>
 echo "runner exit=$?"
 
-# 4. [สำหรับผู้รีวิวเมื่อมี controls จริง] นำ <run-id> ที่ได้มารัน verify-evidence
-node scripts/verify-evidence.mjs \
+# 4. [สำหรับผู้รีวิวเมื่อมี controls จริง] นำ <run-id> ที่ได้มารัน verify-evidence ด้วย path จริง (ห้ามเรียกผ่าน symlink)
+#    หมายเหตุ: หาก stdout ว่างให้ถือว่าไม่ผ่านแม้ exit code เป็น 0
+node /home/USER/src/zerolang-modulator-blueprint/scripts/verify-evidence.mjs \
   --run-id <run-id> \
   --repo /home/USER/src/zerolang-modulator-blueprint \
   --profile blueprint \
@@ -113,7 +126,7 @@ node scripts/verify-evidence.mjs \
 echo "verifier exit=$?"
 
 # 5. [สำหรับผู้รีวิวเมื่อมี controls จริง] รัน acceptance-gate สำหรับ --target merge
-node scripts/acceptance-gate.mjs \
+node /home/USER/src/zerolang-modulator-blueprint/scripts/acceptance-gate.mjs \
   --repo /home/USER/src/zerolang-modulator-blueprint \
   --profile blueprint \
   --sha <commit-oid> \
