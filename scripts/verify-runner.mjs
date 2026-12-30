@@ -8,14 +8,24 @@ import { args, outcome, digest, fail, outside, completed, negative, toolVersion 
 import { launchIdentity, identity, snapshot, checkSnapshot, execute, privateFile } from './lib/runner-io.mjs';
 import { loadControl, compareControls, toolsPreflight, environment } from './lib/runner-controls.mjs';
 import { plan } from './lib/runner-plan.mjs';
+import { requireEvaluator } from './lib/runner-evaluator.mjs';
 // Dependency injection is an in-process test seam, never a CLI/config option.
 // The exported production run below is bound to these concrete services.
 export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   const services = {launchIdentity, identity, snapshot, checkSnapshot, execute,
     loadControl, compareControls, toolsPreflight, environment, plan, ...overrides};
-  return async function run(argv) {
+  return async function run(argv, {signal} = {}) {
     const abort = new AbortController();
-    return withDeadline(() => runWithinDeadline(argv, abort), {ms:deadlineMs,signal:abort.signal,now});
+    // Library callers can cancel an in-flight run without signalling the whole
+    // embedding process. CLI cancellation still uses the existing OS handlers.
+    const cancel = () => abort.abort();
+    signal?.addEventListener('abort', cancel, {once:true});
+    if (signal?.aborted) cancel();
+    try {
+      return await withDeadline(() => runWithinDeadline(argv, abort), {ms:deadlineMs,signal:abort.signal,now});
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
   };
   async function runWithinDeadline(argv, abort) {
   let request, ref, before, run_id = null, evidence_relpath = null, runDir, snapshotDir, work, workspace, final, details = null, sourceAfter = null;
@@ -29,6 +39,10 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
     ref = services.loadControl(request);
     before = services.identity(request);
     services.compareControls(ref,before.entries,request.profile);
+    // This production boundary is deliberately not dependency-injectable.
+    // Published verification remains blocked in M2 (isolated worker deferred to M3);
+    // a direct-receipt callback, evaluator field, or reference ready flag cannot open it.
+    if (request.profile === 'published') requireEvaluator(request.profile);
     services.toolsPreflight(ref);
     mkdirSync(ref.evidence_root,{recursive:true,mode:0o700});
     if (realpathSync(ref.evidence_root) !== ref.evidence_root || !outside(request.repo,ref.evidence_root)) fail('CONTROL_DRIFT');
@@ -49,7 +63,7 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
       if (/(?:-----BEGIN .*PRIVATE KEY|(?:authorization|access_token|api_key|password)\s*[:=]\s*\S+)/i.test(r.stdout+r.stderr)) fail('EVIDENCE_INCOMPLETE');
       const stdout_ref = 'steps/'+id+'/stdout.log', stderr_ref = 'steps/'+id+'/stderr.log';
       save(stdout_ref,r.stdout); save(stderr_ref,r.stderr);
-      steps.push({id,check_id:id,status:r.exit_code === 0 && !r.incomplete ? 'PASS':'FAIL',reason:null,exit_code:r.exit_code,signal:r.signal,duration_ms:r.duration_ms,started_utc:r.started_utc,finished_utc:r.finished_utc,stdout_ref,stderr_ref,expected_failure:['placeholder','stale'].includes(id)});
+      steps.push({id,check_id:id,status:r.exit_code === 0 && !r.incomplete && r.cleanup_verified !== false ? 'PASS':'FAIL',reason:r.cleanup_verified === false ? 'CLEANUP_FAILED' : null,exit_code:r.exit_code,signal:r.signal,duration_ms:r.duration_ms,started_utc:r.started_utc,finished_utc:r.finished_utc,stdout_ref,stderr_ref,expected_failure:['placeholder','stale'].includes(id)});
       if (['placeholder','stale'].includes(id)) { negative(r,id); steps.at(-1).status = 'PASS'; steps.at(-1).reason = 'EXPECTED_FAILURE'; }
       return r;
     };
@@ -66,7 +80,7 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   } catch (error) { final = outcome(error); if (error.detail) process.stderr.write(JSON.stringify(error.detail)+'\n'); }
   finally {
     if (before) {
-      try { checkpoint(); sourceAfter = services.identity(request,false); if (sourceAfter.input_digest !== before.input_digest) fail('INPUT_CHANGED',1); if (snapshotDir) services.checkSnapshot(snapshotDir,before.entries); }
+      try { checkpoint(); sourceAfter = services.identity(request,false); if (sourceAfter.commit_oid !== request.sha || sourceAfter.tree_oid !== before.tree_oid || sourceAfter.input_digest !== before.input_digest) fail('INPUT_CHANGED',1); if (snapshotDir) services.checkSnapshot(snapshotDir,before.entries); }
       catch (error) { final = outcome(error.reason ? error : {reason:'INPUT_CHANGED',exit:1}); }
     }
     try { cleanupWorkspace(workspace); } catch (error) { final = outcome(error); }
@@ -76,7 +90,7 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   if (runDir) {
     try {
       if (!artifacts.some(a => a.path === 'checks.json')) save('checks.json',{result:final});
-      const manifest = {schema_version:1,run_id,started_utc,finished_utc:new Date().toISOString(),source:{repo_id:ref.repo_id,profile:request.profile,commit_oid:request.sha,tree_oid:before.tree_oid,head_before:before.commit_oid,head_after:sourceAfter?.commit_oid??null,clean_before:true,clean_after:!!sourceAfter,input_digest:before.input_digest,demo_commit_oid:details?.demo_commit_oid??null},producer:{kind:'local',runner_version:'m2.1.1',runner_digest:digest(readFileSync(fileURLToPath(import.meta.url)))},controls:{policy_id:ref.policy_id,policy_digest:ref.policy_digest,controls_digest:ref.controls_digest,toolchain_digest:ref.toolchain_digest,baseline_status:'candidate',gate_digest:ref.files.find(e=>e.path==='scripts/zero-gate.mjs')?.sha256,pack_digest:ref.files.find(e=>e.path==='.modulator/pack.json')?.sha256},steps,artifacts,result:final,previous_run_id:null};
+      const manifest = {schema_version:1,run_id,started_utc,finished_utc:new Date().toISOString(),source:{repo_id:ref.repo_id,profile:request.profile,commit_oid:request.sha,tree_oid:before.tree_oid,head_before:before.commit_oid,head_after:sourceAfter?.commit_oid??null,clean_before:true,clean_after:!!sourceAfter,input_digest:before.input_digest,demo_commit_oid:details?.demo_commit_oid??null},producer:{kind:'local',runner_version:'m2.1.2',runner_digest:digest(readFileSync(fileURLToPath(import.meta.url)))},controls:{policy_id:ref.policy_id,policy_digest:ref.policy_digest,controls_digest:ref.controls_digest,toolchain_digest:ref.toolchain_digest,baseline_status:'candidate',gate_digest:ref.files.find(e=>e.path==='scripts/zero-gate.mjs')?.sha256,pack_digest:ref.files.find(e=>e.path==='.modulator/pack.json')?.sha256},steps,artifacts,result:final,previous_run_id:null};
       privateFile(join(runDir,'manifest.pending'),JSON.stringify(manifest,null,2)+'\n'); renameSync(join(runDir,'manifest.pending'),join(runDir,'manifest.json'));
     } catch { final = outcome({reason:'EVIDENCE_INCOMPLETE',exit:2}); evidence_relpath = null; }
   }

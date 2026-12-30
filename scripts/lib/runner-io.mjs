@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { remaining, checkpoint } from './runner-lifecycle.mjs';
 import { digest, fail, safePath } from './runner-core.mjs';
+import { createOwnershipController } from './process-ownership.mjs';
 export const gitEnv = { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' };
 export function git(repo, argv, binary = false, input) {
   checkpoint();
@@ -108,30 +109,82 @@ export function inventory(root, prefix = '') {
   return out.sort((a,b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
 }
 export function checkSnapshot(root, entries) { if (manifestDigest(inventory(root)) !== manifestDigest(entries)) fail('INPUT_CHANGED', 1); }
-export async function execute(executable, argv, { cwd, env, timeout = 120000, limit = 2 * 1024 * 1024, signal } = {}) {
+export async function execute(executable, argv, { cwd, env, timeout = 120000, limit = 2 * 1024 * 1024, signal, _ownership } = {}) {
   timeout = remaining(timeout);
   const started_utc = new Date().toISOString(), started = performance.now();
+  const forceFinishMs = _ownership?.forceFinishMs ?? 1000;
   return await new Promise(resolve => {
-    let stdout = Buffer.alloc(0), stderr = Buffer.alloc(0), incomplete = false, unavailable = false, error_code = null, done = false, forceTimer;
+    let stdout = Buffer.alloc(0), stderr = Buffer.alloc(0), incomplete = false, unavailable = false, error_code = null, done = false, finishing = false, forceTimer;
+    let cleanup_verified = true, cleanup_reason = null;
     const child = spawn(executable, argv, { cwd, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const kill = () => { incomplete = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} child.kill('SIGKILL'); forceTimer ??= setTimeout(() => { child.unref(); finish(null, 'SIGKILL'); }, 1000); };
-    const timer = setTimeout(kill, Math.max(1, timeout));
-    const abort = () => kill(); signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) kill();
+    const ownership = child.pid ? createOwnershipController(child.pid, _ownership) : null;
+    child.once('exit', () => { ownership?.markLeaderExited(); });
+    const terminate = () => {
+      if (done) return;
+      incomplete = true;
+      if (ownership) {
+        const res = ownership.verifyAndSignal('SIGKILL');
+        if (!res.ownership_verified) {
+          cleanup_verified = false;
+          cleanup_reason = res.reason;
+        }
+      }
+      forceTimer ??= setTimeout(() => {
+        child.unref();
+        void finish(null, ownership?.ownershipFailed ? null : 'SIGKILL');
+      }, forceFinishMs);
+    };
+    const timer = setTimeout(terminate, Math.max(1, timeout));
+    const abort = () => terminate();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) terminate();
     for (const channel of ['stdout', 'stderr']) child[channel]?.on('data', data => {
       let buf = channel === 'stdout' ? stdout : stderr;
-      if (buf.length + data.length > limit) kill();
+      if (buf.length + data.length > limit) terminate();
       buf = Buffer.concat([buf, data.subarray(0, Math.max(0, limit - buf.length))]);
       if (channel === 'stdout') stdout = buf; else stderr = buf;
     });
-    function finish(exit_code, childSignal) {
-      if (done) return; done = true; clearTimeout(timer); clearTimeout(forceTimer); signal?.removeEventListener('abort', abort);
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
-      child.stdout?.destroy(); child.stderr?.destroy();
-      resolve({ exit_code, signal: childSignal, incomplete, unavailable, error_code, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), started_utc, finished_utc: new Date().toISOString(), duration_ms: Math.round(performance.now() - started) });
+    async function finish(exit_code, childSignal) {
+      if (done || finishing) return;
+      finishing = true;
+      clearTimeout(timer);
+      clearTimeout(forceTimer);
+      signal?.removeEventListener('abort', abort);
+      if (ownership) {
+        const clean = await ownership.finalizeCleanup({ waitMs: 300, signal: 'SIGKILL' });
+        if (!clean.cleanup_verified) {
+          cleanup_verified = false;
+          cleanup_reason = clean.cleanup_reason;
+          incomplete = true;
+        }
+      }
+      done = true;
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({
+        exit_code,
+        signal: childSignal,
+        incomplete,
+        unavailable,
+        error_code,
+        cleanup_verified,
+        cleanup_reason,
+        stdout_bytes: stdout,
+        stdout: stdout.toString('utf8'),
+        stderr: stderr.toString('utf8'),
+        started_utc,
+        finished_utc: new Date().toISOString(),
+        duration_ms: Math.round(performance.now() - started),
+      });
     }
-    child.on('error', err => { error_code = err.code; unavailable = err.code === 'ENOENT' || err.code === 'EACCES'; incomplete = !unavailable; child.kill('SIGKILL'); finish(null, null); });
-    child.on('close', finish);
+    child.on('error', err => {
+      error_code = err.code;
+      unavailable = err.code === 'ENOENT' || err.code === 'EACCES';
+      incomplete = !unavailable;
+      if (ownership) ownership.verifyAndSignal('SIGKILL');
+      void finish(null, null);
+    });
+    child.on('close', (code, sig) => { void finish(code, sig); });
   });
 }
 export function privateFile(path, value) { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); writeFileSync(path, value, { flag: 'wx', mode: 0o600 }); chmodSync(path, 0o600); }

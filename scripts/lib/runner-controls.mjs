@@ -1,4 +1,4 @@
-import { readFileSync, lstatSync, realpathSync, existsSync, mkdirSync, copyFileSync, symlinkSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, lstatSync, realpathSync, existsSync, mkdirSync, copyFileSync, symlinkSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, isAbsolute, dirname } from 'node:path';
 import { checkpoint } from './runner-lifecycle.mjs';
@@ -122,5 +122,33 @@ export function environment(ref, work) {
   mkdirSync(dest,{recursive:true,mode:0o700});
   for (const e of ref.catalog.files) { checkpoint(); const to = join(dest,safePath(e.path)); mkdirSync(dirname(to),{recursive:true,mode:0o700}); copyFileSync(join(ref.catalog.root,e.path),to); }
   catalogPreflight({...ref.catalog,root:dest});
-  return { PATH: bin + ':/usr/bin:/bin', HOME: home, TMPDIR: join(work,'tmp'), XDG_CACHE_HOME: join(work,'cache'), MODULATOR_STATE_DIR: join(work,'state'), LANG:'C', LC_ALL:'C', GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'core.hooksPath', GIT_CONFIG_VALUE_0:'/dev/null', GIT_NO_REPLACE_OBJECTS:'1', npm_config_cache:join(work,'cache/npm'), npm_config_userconfig:'/dev/null', npm_config_globalconfig:'/dev/null', npm_config_offline:'true', ZERO_OUTPUT:'full' };
+  return candidateEnvironment(work);
+}
+
+function privateEmptyFile(path) {
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dirStat = lstatSync(dir);
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || dirStat.uid !== process.getuid()) fail('CONTROL_DRIFT');
+  chmodSync(dir, 0o700);
+  if (!existsSync(path)) {
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    chmodSync(path, 0o600);
+    return path;
+  }
+  const st = lstatSync(path);
+  if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid() || st.size !== 0) fail('CONTROL_DRIFT');
+  chmodSync(path, 0o600);
+  return path;
+}
+
+// Construct from an allowlist only; do not spread process.env or caller data.
+// npm 11 rejects pointing userconfig and globalconfig at the same file (/dev/null);
+// create two distinct private empty files inside the run workspace instead.
+export function candidateEnvironment(work) {
+  const bin = join(work,'bin'), home = join(work,'home');
+  const npmConfigDir = join(work, 'npm-config');
+  const npmUserConfig = privateEmptyFile(join(npmConfigDir, 'userconfig'));
+  const npmGlobalConfig = privateEmptyFile(join(npmConfigDir, 'globalconfig'));
+  return { PATH: bin + ':/usr/bin:/bin', HOME: home, TMPDIR: join(work,'tmp'), XDG_CACHE_HOME: join(work,'cache'), MODULATOR_STATE_DIR: join(work,'state'), LANG:'C', LC_ALL:'C', GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'core.hooksPath', GIT_CONFIG_VALUE_0:'/dev/null', GIT_NO_REPLACE_OBJECTS:'1', npm_config_cache:join(work,'cache/npm'), npm_config_userconfig:npmUserConfig, npm_config_globalconfig:npmGlobalConfig, npm_config_offline:'true', ZERO_OUTPUT:'full' };
 }

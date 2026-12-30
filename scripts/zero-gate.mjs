@@ -13,6 +13,8 @@ import { existsSync, readdirSync, readFileSync, mkdtempSync, rmSync } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { parseObject, receiptLimit, validReceipt } from './lib/strict-json.mjs';
+
 const projectDir = resolve(process.argv[2] || process.cwd());
 
 function findZeroBinary() {
@@ -31,19 +33,20 @@ function fail(msg, details = null) {
   process.exit(1);
 }
 
-export function parseOutput(raw) {
+export function parseOutput(raw, limit) {
   try {
-    return JSON.parse(raw);
+    return parseObject(raw, limit);
   } catch {
     return null;
   }
 }
 
 function runZero(zeroBin, args) {
-  const res = spawnSync(zeroBin, args, { cwd: projectDir, encoding: 'utf8' });
-  const raw = (res.stdout || '').trim();
-  const json = parseOutput(raw);
-  return { status: res.status ?? 1, json, stdout: raw, stderr: (res.stderr || '').trim() };
+  const limit = args[0] === 'receipt' ? receiptLimit : 2 * 1024 * 1024;
+  const res = spawnSync(zeroBin, args, {cwd:projectDir, maxBuffer:limit});
+  const json = parseOutput(res.stdout, limit);
+  return {status:res.error ? 1 : res.status ?? 1, json,
+    stdout:res.stdout?.toString('utf8') ?? '', stderr:res.stderr?.toString('utf8') ?? ''};
 }
 
 export function publicCaseCount(status, result) {
@@ -103,8 +106,11 @@ function main() {
   // 3. Check `zero receipt --project .` first so artifact tampering / drift is caught clearly
   const receipt = runZero(zeroBin, ['receipt', '--project', projectDir]);
   if (receipt.status !== 0 || !receipt.json?.ok) {
-    fail('`zero receipt --project .` failed: current workspace artifacts do not match the published receipt. Publish pending changes via `zero write`.', receipt.json || receipt.stderr || receipt.stdout);
+    fail('`zero receipt --project .` failed: current workspace artifacts do not match the published receipt. Publish pending changes via `zero write`.', receipt.json?.code);
   }
+
+  if (!validReceipt(receipt.json)) fail('Invalid authenticated receipt report.');
+  const { revision, receipt_digest, ranges, cases } = receipt.json;
 
   // 4. If single-range leaf.hex exists, verify packed bytes match the published range in `app`
   const primaryLeaf = join(projectDir, 'leaf.hex');
@@ -143,6 +149,7 @@ function main() {
     fail("Expected successful execution of at least one public test with all cases passing.", test.json || test.stderr || test.stdout);
   }
 
+  if (ranges !== verify.json.verified_ranges || cases !== recordedCases) fail('Receipt counts disagree with verification.');
   console.log(
     JSON.stringify({
       ok: true,
@@ -152,6 +159,9 @@ function main() {
       unsafe_bytes: verify.json.audit?.unsafe_bytes ?? 0,
       recorded_cases: recordedCases,
       receipt: 'verified',
+      receipt_contract_version: 1,
+      revision,
+      receipt_digest,
     })
   );
 }

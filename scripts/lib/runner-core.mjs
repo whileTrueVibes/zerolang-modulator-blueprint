@@ -1,3 +1,4 @@
+import { parseObject, receiptLimit, validReceipt } from './strict-json.mjs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -27,31 +28,15 @@ export function outside(root, path) {
   const rel = relative(resolve(root), resolve(path));
   return rel === '..' || rel.startsWith('..' + sep);
 }
-// JSON.parse alone accepts duplicate keys. Walk the token stream first, retaining
-// decoded keys per object, including escaped spellings of the same key.
-export function json(raw) {
-  try {
-    let i = 0;
-    const ws = () => { while (/\s/.test(raw[i] ?? '') && i < raw.length) i++; };
-    function string() { const start = i++; while (i < raw.length) { if (raw[i++] === '"') return JSON.parse(raw.slice(start, i)); if (raw[i - 1] === '\\') i++; } throw Error(); }
-    function value() {
-      ws(); const c = raw[i];
-      if (c === '{') { i++; ws(); const keys = new Set(); if (raw[i] === '}') { i++; return; } do { ws(); if (raw[i] !== '"') throw Error(); const k = string(); if (keys.has(k)) throw Error(); keys.add(k); ws(); if (raw[i++] !== ':') throw Error(); value(); ws(); if (raw[i] === '}') { i++; return; } } while (raw[i++] === ','); throw Error(); }
-      if (c === '[') { i++; ws(); if (raw[i] === ']') { i++; return; } do { value(); ws(); if (raw[i] === ']') { i++; return; } } while (raw[i++] === ','); throw Error(); }
-      if (c === '"') { string(); return; }
-      const m = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(raw.slice(i)); if (!m) throw Error(); i += m[0].length;
-    }
-    value(); ws(); if (i !== raw.length) throw Error();
-    const parsed = JSON.parse(raw, (_, v) => { if (typeof v === 'number' && (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER)) throw Error(); return v; });
-    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw Error();
-    return parsed;
-  } catch { fail('INVALID_RESULT', 1); }
+export function json(raw, limit) {
+  try { return parseObject(raw, limit); } catch { fail('INVALID_RESULT', 1); }
 }
 export function completed(step) {
   if (step.unavailable) fail('TOOL_UNAVAILABLE');
+  if (step.cleanup_verified === false) fail('CLEANUP_FAILED');
   if (step.signal || step.incomplete) fail('INCOMPLETE_RUN');
 }
-export function positive(step) { completed(step); if (step.exit_code !== 0) fail('PROCESS_FAILED', 1); return json(step.stdout); }
+export function positive(step) { completed(step); if (step.exit_code !== 0) fail('PROCESS_FAILED', 1); return json(step.stdout_bytes ?? step.stdout); }
 export function negative(step, kind) {
   completed(step);
   if (/ENOENT|Cannot find|not found|CLI not found/.test(step.stderr)) fail('TOOL_UNAVAILABLE');
@@ -60,7 +45,11 @@ export function negative(step, kind) {
   if (step.exit_code !== 1 || !step.stderr.includes(kind === 'placeholder' ? 'unedited starter placeholder' : 'Unpublished edits')) fail('NEGATIVE_CONTROL', 1);
 }
 export function gate(step, policy, project) {
-  const r = positive(step);
+  completed(step);
+  if (step.exit_code !== 0) fail('PROCESS_FAILED', 1);
+  const r = json(step.stdout_bytes ?? step.stdout, receiptLimit);
+  const fields = ['ok','gate','project','verified_ranges','unsafe_bytes','recorded_cases','receipt','receipt_contract_version','revision','receipt_digest'];
+  if (Object.keys(r).some(key => !fields.includes(key))) fail('GATE_CONTRACT', 1);
   if (r.ok !== true || r.gate !== 'zero-gate/v0.2.0' || r.project !== project || r.receipt !== 'verified' || !Number.isSafeInteger(r.verified_ranges) || r.verified_ranges !== policy.verified_ranges || !Number.isSafeInteger(r.recorded_cases) || r.recorded_cases < 1 || r.recorded_cases !== policy.cases.length || r.unsafe_bytes !== 0) fail('GATE_CONTRACT', 1);
   return r;
 }
@@ -68,7 +57,7 @@ export function compareOutputs(full, compact) {
   for (const key of ['ok', 'receipt', 'verified_ranges', 'recorded_cases', 'unsafe_bytes', 'gate', 'project']) if (full[key] !== compact[key]) fail('OUTPUT_MISMATCH', 1);
 }
 export function cases(step, expected, publicBytes) {
-  completed(step); const r = json(step.stdout);
+  completed(step); const r = json(step.stdout_bytes ?? step.stdout);
   const failures = r.failed ?? r.cases?.filter?.(c => c.ok === false);
   if (r.ok === false && failures?.length === expected.length && new Set(failures.map(c => c.name)).size === expected.length && failures.every(c => expected.some(e => e.name === c.name) && /setup 0/.test(c.detail))) fail('GUEST_SETUP');
   if (step.exit_code !== 0 || r.ok !== true || r.executed !== true) fail('TEST_FAILED', 1);
@@ -91,7 +80,7 @@ export function audit(step, required) {
 export function regression(step, required) {
   completed(step);
   const names = [...step.stdout.matchAll(/^ok \d+ - (.+)$/gm)].map(m => m[1]);
-  if (step.exit_code !== 0 || /^(?:not ok|.*# (?:SKIP|TODO)\b)/mi.test(step.stdout) || names.length !== required.length || new Set(names).size !== names.length || required.some(n => !names.includes(n))) fail('REGRESSION_INCOMPLETE', 1);
+  if (step.exit_code !== 0 || /^(?:not ok|ok \d+[^\n]*# (?:SKIP|TODO)\b|# (?:fail|cancelled|skipped|todo) [1-9])/mi.test(step.stdout) || names.length !== required.length || new Set(names).size !== names.length || required.some(n => !names.includes(n))) fail('REGRESSION_INCOMPLETE', 1);
 }
 
 // The caller must obtain this result from an evaluator whose provenance is
@@ -99,13 +88,15 @@ export function regression(step, required) {
 export function receiptIdentity(step, current, policy) {
   completed(step);
   let r;
-  try { r = json(step.stdout); } catch { fail('RECEIPT_INVALID', 1); }
-  if (step.exit_code !== 0 || r.ok !== true || r.code !== 'verified') fail('RECEIPT_INVALID', 1);
+  try { r = json(step.stdout_bytes ?? step.stdout, receiptLimit); } catch { fail('RECEIPT_INVALID', 1); }
+  // An evaluator context that could not be opened has not judged the artifact.
+  if (r.ok === false && ['key-missing', 'key-unavailable'].includes(r.code)) fail('EVALUATOR_UNAVAILABLE');
+  if (step.exit_code !== 0 || !validReceipt(r)) fail('RECEIPT_INVALID', 1);
   const valid = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
   if (!valid(r.revision) || !valid(r.receipt_digest) || !valid(current?.digest) || r.revision !== current.digest ||
       !Number.isSafeInteger(r.ranges) || r.ranges < 1 || r.ranges !== policy.verified_ranges ||
       !Number.isSafeInteger(r.cases) || r.cases < 1 || r.cases !== policy.cases.length) fail('RECEIPT_INVALID', 1);
-  return {revision:r.revision, receipt_digest:r.receipt_digest, receipt_stdout_sha256:digest(step.stdout)};
+  return { revision: r.revision, receipt_digest: r.receipt_digest, receipt_stdout_sha256: digest(step.stdout) };
 }
 export function toolVersion(name, step, expected) {
   completed(step);
@@ -121,12 +112,21 @@ export function toolVersion(name, step, expected) {
     if (!match || match[1] !== expected.version || match[5] !== expected.target || expected.target !== 'linux-x86_64') fail('CONTROL_DRIFT');
   } else fail('CONTROL_DRIFT');
 }
-export function gateModes(full, compact, policy, project) {
+export function checkGateReceipt(report, receipt) {
+  if (report.receipt_contract_version !== 1) fail('GATE_CONTRACT', 1);
+  for (const field of ['revision', 'receipt_digest']) {
+    if (typeof report[field] !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(report[field])) fail('GATE_CONTRACT', 1);
+    if (report[field] !== receipt[field]) fail('RECEIPT_INVALID', 1);
+  }
+}
+export function gateModes(full, compact, policy, project, receipt) {
   // Timeout/cancellation/absent tool cannot be reclassified as output drift.
   completed(full); completed(compact);
   const compactResult = gate(compact, policy, project);
   if (full.exit_code !== 0) fail('OUTPUT_MISMATCH', 1);
   const fullResult = positive(full);
+  checkGateReceipt(compactResult, receipt);
+  checkGateReceipt(fullResult, receipt);
   compareOutputs(fullResult, compactResult);
   gate(full, policy, project);
   return fullResult;

@@ -1,7 +1,11 @@
 import { readFileSync, copyFileSync, cpSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkpoint } from './runner-lifecycle.mjs';
-import { fail, positive, completed, negative, gate, cases, audit, regression, digest, json, receiptIdentity, gateModes } from './runner-core.mjs';
+import {
+  fail, positive, completed, negative, gate, cases, audit, regression,
+  digest, json, receiptIdentity, gateModes, checkGateReceipt,
+} from './runner-core.mjs';
+
 export async function plan({ request, ref, snapshot, work, step, evaluateReceipt }) {
   checkpoint();
   const project = join(work, 'project');
@@ -11,7 +15,7 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
   if (request.profile === 'blueprint') {
     regression(await step('regression','node',['--test','--test-isolation=none','--test-reporter=tap','regression/public-results.test.mjs'], snapshot),ref.policy.regression_names);
     await command('bootstrap','bash',[join(snapshot,'scripts/init-zerolang-modulator.sh'),project],work);
-    for (const path of ['scripts/zero-gate.mjs','.modulator/pack.json','package.json']) if (digest(readFileSync(join(project,path))) !== ref.files.find(e => e.path === path)?.sha256) fail('CONTROL_DRIFT');
+    for (const path of ['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json']) if (digest(readFileSync(join(project,path))) !== ref.files.find(e => e.path === path)?.sha256) fail('CONTROL_DRIFT');
     for (const adapter of ['agy','codex']) await command('validate-'+adapter,'modulator',['rule','validate',join(project,'.modulator/pack.json'),'--repo',project,'--adapter',adapter]);
     negative(await step('placeholder','npm',['test'],project),'placeholder');
     for (const path of ['leaf.hex','spec-intent.md','tests.json']) copyFileSync(join(snapshot,'regression/fixtures/double-length',path),join(project,path));
@@ -19,8 +23,7 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
     positive(await zero('publish',['write','--project',project,'--range','leaf_main','--leaf-file',join(project,'leaf.hex'),'--intent-file',join(project,'spec-intent.md'),'--tests-file',join(project,'tests.json')]));
   } else {
     for (const path of ['app','current.json','project.json','intent.md','tests/public.json','revisions']) if (!existsSync(join(snapshot,path))) fail('UNSUPPORTED_INPUT',2,{missing:path});
-    // No production published evaluator adapter exists yet. JSON flags and
-    // caller-provided key paths cannot establish evaluator availability.
+    // Without an isolated evaluator (deferred to M3) or controlled synthetic test double, published fails closed.
     if (typeof evaluateReceipt !== 'function') fail('EVALUATOR_UNAVAILABLE');
     cpSync(snapshot,project,{recursive:true,errorOnExist:true,force:false,filter:()=>{checkpoint();return true;}});
   }
@@ -39,9 +42,14 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
   cases(test,ref.policy.cases,readFileSync(join(project,'tests/public.json'),'utf8'));
   completed(npm);
   if (compact.exit_code !== 0 && /Unpublished edits/.test(full.stderr + npm.stderr)) fail('TEST_FAILED',1);
-  gateModes(full, compact, ref.policy, project);
+  gateModes(full, compact, ref.policy, project, receipt);
   if (/Unpublished edits/.test(full.stderr + npm.stderr)) fail('TEST_FAILED',1);
   if (npm.exit_code !== 0) fail('PROCESS_FAILED',1);
+  // npm writes its lifecycle banner before the reviewed Gate's one-line report.
+  const npmLines = npm.stdout.trimEnd().split('\n');
+  const reports = npmLines.filter(line => line.trimStart().startsWith('{'));
+  if (reports.length !== 1 || reports[0] !== npmLines.at(-1)) fail('GATE_CONTRACT', 1);
+  checkGateReceipt(gate({...npm, stdout_bytes:undefined, stdout:reports[0]}, ref.policy, project), receipt);
   const audit_available = audit(await zero('audit',['verify','--project',project,'--full','--json']),ref.policy.require_audit);
   if (request.profile === 'blueprint') {
     const stale = join(work,'stale'); cpSync(project,stale,{recursive:true,filter:()=>{checkpoint();return true;}});
@@ -51,7 +59,7 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
     // Identity is confined to the disposable demo, never the source repository.
     await command('demo-add','git',['add','-A']);
     await command('demo-commit','git',['-c','user.name=M2 fixture','-c','user.email=m2-fixture@local','-c','commit.gpgsign=false','commit','-qm','Publish reviewed fixture']);
-    gate(await directGate('gate-after-commit'),ref.policy,project);
+    checkGateReceipt(gate(await directGate('gate-after-commit'),ref.policy,project), receipt);
   }
   const demo = request.profile === 'blueprint' ? (await command('demo-sha','git',['rev-parse','HEAD'])).stdout.trim() : null;
   if (json(readFileSync(join(project,'current.json'),'utf8')).digest !== receipt.revision) fail('RECEIPT_INVALID',1);

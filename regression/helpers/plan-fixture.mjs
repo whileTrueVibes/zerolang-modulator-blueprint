@@ -10,7 +10,7 @@ export function fixture(profile='blueprint', overrides={}) {
   const put=(base,path,data)=> { mkdirSync(dirname(join(base,path)),{recursive:true}); writeFileSync(join(base,path),data); };
   const base=new URL('../fixtures/double-length/',import.meta.url);
   const expected=JSON.parse(readFileSync(new URL('tests.json',base))).cases;
-  const files=['scripts/zero-gate.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
+  const files=['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
   for(const e of files) put(snapshot,e.path,'reviewed');
   for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(snapshot,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,base)));
   const materialize=where=> { for(const [path,data] of Object.entries({'app':'fixture','current.json':JSON.stringify({digest:receipt.revision}),'project.json':'{}','intent.md':'fixture','tests/public.json':JSON.stringify({cases:expected}),'revisions/example':'fixture'})) put(where,path,data); };
@@ -21,7 +21,7 @@ export function fixture(profile='blueprint', overrides={}) {
     if(id in overrides) return typeof overrides[id]==='function' ? overrides[id]({project,calls}) : overrides[id];
     if(id==='regression') return {...output({}),stdout:'ok 1 - baseline\n'};
     if(id==='placeholder' || id==='stale') return {exit_code:1,stderr:id==='stale'?'Unpublished edits':'unedited starter placeholder'};
-    if(id.startsWith('gate-')) return output({ok:true,gate:'zero-gate/v0.2.0',project,receipt:'verified',verified_ranges:1,recorded_cases:3,unsafe_bytes:0});
+    if(id==='npm-test' || id.startsWith('gate-')) return output({ok:true,gate:'zero-gate/v0.2.0',receipt_contract_version:1,revision:receipt.revision,receipt_digest:receipt.receipt_digest,project,receipt:'verified',verified_ranges:1,recorded_cases:3,unsafe_bytes:0});
     if(id==='public-cases') return output({ok:true,executed:true,recorded_cases:3,cases:expected.map(c=>({name:c.name,ok:true}))});
     if(id==='receipt') return output(receipt);
     if(id==='demo-sha') return {...output({}),stdout:'c'.repeat(40)+'\n'};

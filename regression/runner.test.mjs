@@ -12,7 +12,7 @@ const fixture = new URL('./fixtures/double-length/',import.meta.url);
 const expected = JSON.parse(readFileSync(new URL('tests.json',fixture))).cases;
 const policy = { cases:expected, verified_ranges:1, require_audit:false };
 const step = obj => ({exit_code:0,signal:null,stdout:JSON.stringify(obj),stderr:'',incomplete:false});
-const good = project => ({ok:true,gate:'zero-gate/v0.2.0',project,receipt:'verified',verified_ranges:1,recorded_cases:3,unsafe_bytes:0});
+const good = project => ({ok:true,gate:'zero-gate/v0.2.0',receipt_contract_version:1,revision:'sha256:'+'a'.repeat(64),receipt_digest:'sha256:'+'d'.repeat(64),project,receipt:'verified',verified_ranges:1,recorded_cases:3,unsafe_bytes:0});
 const report = {ok:true,executed:true,recorded_cases:3,cases:expected.map(c => ({name:c.name,ok:true}))};
 const publicBytes = JSON.stringify({cases:expected});
 const rejects = (fn,reason,exit=1) => assert.throws(fn,e => e.reason === reason && e.exit === exit);
@@ -74,7 +74,7 @@ for(const profile of ['blueprint','published']) test(`T01 ${profile} complete fi
   const work=temp(), source=join(work,'snapshot'), project=join(work,'project'), calls=[];
   mkdirSync(source); mkdirSync(join(source,'scripts'));
   const put=(base,path,bytes)=> { const parts=path.split('/'); parts.pop(); mkdirSync(join(base,...parts),{recursive:true}); writeFileSync(join(base,path),bytes); };
-  const files=['scripts/zero-gate.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
+  const files=['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
   for(const e of files) put(source,e.path,'reviewed');
   for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(source,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,fixture)));
   const materialize=base=> { put(base,'app','fixture only'); put(base,'current.json',JSON.stringify({digest:'sha256:'+'a'.repeat(64)})); put(base,'project.json','{}'); put(base,'intent.md','fixture'); put(base,'tests/public.json',publicBytes); put(base,'revisions/example','fixture'); };
@@ -85,7 +85,7 @@ for(const profile of ['blueprint','published']) test(`T01 ${profile} complete fi
     if(id==='regression') return {...step({}),stdout:'ok 1 - baseline\n'};
     if(id==='placeholder') return {exit_code:1,stderr:'unedited starter placeholder'};
     if(id==='stale') return {exit_code:1,stderr:'Unpublished edits'};
-    if(id.startsWith('gate-')) return step(good(project));
+    if(id==='npm-test' || id.startsWith('gate-')) return step(good(project));
     if(id==='public-cases') return step(report);
     if(id==='receipt') return step({ok:true,code:'verified',revision:'sha256:'+'a'.repeat(64),receipt_digest:'sha256:'+'d'.repeat(64),ranges:1,cases:3});
     if(id==='demo-sha') return {...step({}),stdout:'b'.repeat(40)+'\n'};
