@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, renameSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ import { requireEvaluator } from './lib/runner-evaluator.mjs';
 // The exported production run below is bound to these concrete services.
 export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   const services = {launchIdentity, identity, snapshot, checkSnapshot, execute,
-    loadControl, compareControls, toolsPreflight, environment, plan, ...overrides};
+    loadControl, compareControls, toolsPreflight, environment, plan, randomUUID, ...overrides};
   return async function run(argv, {signal} = {}) {
     const abort = new AbortController();
     // Library callers can cancel an in-flight run without signalling the whole
@@ -32,7 +32,13 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   const started_utc = new Date().toISOString(), steps = [], artifacts = [];
   const cancel = () => abort.abort();
   process.once('SIGTERM',cancel); process.once('SIGINT',cancel);
-  const save = (path, bytes) => { const data = typeof bytes === 'string' ? bytes : JSON.stringify(bytes,null,2)+'\n'; privateFile(join(runDir,path),data); artifacts.push({path,size_bytes:Buffer.byteLength(data),sha256:digest(data)}); };
+  const save = (path, bytes) => {
+    const data = Buffer.isBuffer(bytes)
+      ? bytes
+      : Buffer.from(typeof bytes === 'string' ? bytes : JSON.stringify(bytes, null, 2) + '\n', 'utf8');
+    privateFile(join(runDir, path), data);
+    artifacts.push({ path, size_bytes: data.length, sha256: digest(data) });
+  };
   try {
     request = args(argv);
     services.launchIdentity(request);
@@ -46,7 +52,12 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
     services.toolsPreflight(ref);
     mkdirSync(ref.evidence_root,{recursive:true,mode:0o700});
     if (realpathSync(ref.evidence_root) !== ref.evidence_root || !outside(request.repo,ref.evidence_root)) fail('CONTROL_DRIFT');
-    run_id = randomUUID(); runDir = join(ref.evidence_root,run_id); mkdirSync(runDir,{mode:0o700});
+    const candidateId = services.randomUUID();
+    const candidateDir = join(ref.evidence_root, candidateId);
+    try { mkdirSync(candidateDir, { mode: 0o700 }); }
+    catch (error) { if (error?.code === 'EEXIST') fail('RUN_CONFLICT', 2); throw error; }
+    run_id = candidateId;
+    runDir = candidateDir;
     privateFile(join(runDir,'.lock'),'running\n');
     evidence_relpath = run_id + '/manifest.json';
     workspace = createWorkspace(request.repo, ref.evidence_root);
@@ -73,7 +84,7 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
     }
     const smoke = await step('catalog-smoke','zero',['catalog','search','--target','linux-x86_64','--q','length'],work); completed(smoke); if (smoke.exit_code !== 0) fail('CATALOG_UNAVAILABLE');
     checkpoint();
-    details = await services.plan({request,ref,snapshot:snapshotDir,work,step});
+    details = await services.plan({request,ref,snapshot:snapshotDir,work,step,save});
     checkpoint();
     save('checks.json',details);
     final = outcome();
@@ -90,8 +101,10 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   if (runDir) {
     try {
       if (!artifacts.some(a => a.path === 'checks.json')) save('checks.json',{result:final});
-      const manifest = {schema_version:1,run_id,started_utc,finished_utc:new Date().toISOString(),source:{repo_id:ref.repo_id,profile:request.profile,commit_oid:request.sha,tree_oid:before.tree_oid,head_before:before.commit_oid,head_after:sourceAfter?.commit_oid??null,clean_before:true,clean_after:!!sourceAfter,input_digest:before.input_digest,demo_commit_oid:details?.demo_commit_oid??null},producer:{kind:'local',runner_version:'m2.1.2',runner_digest:digest(readFileSync(fileURLToPath(import.meta.url)))},controls:{policy_id:ref.policy_id,policy_digest:ref.policy_digest,controls_digest:ref.controls_digest,toolchain_digest:ref.toolchain_digest,baseline_status:'candidate',gate_digest:ref.files.find(e=>e.path==='scripts/zero-gate.mjs')?.sha256,pack_digest:ref.files.find(e=>e.path==='.modulator/pack.json')?.sha256},steps,artifacts,result:final,previous_run_id:null};
-      privateFile(join(runDir,'manifest.pending'),JSON.stringify(manifest,null,2)+'\n'); renameSync(join(runDir,'manifest.pending'),join(runDir,'manifest.json'));
+      const manifest = {schema_version:1,run_id,started_utc,finished_utc:new Date().toISOString(),source:{repo_id:ref.repo_id,profile:request.profile,commit_oid:request.sha,tree_oid:before.tree_oid,head_before:before.commit_oid,head_after:sourceAfter?.commit_oid??null,clean_before:true,clean_after:!!sourceAfter,input_digest:before.input_digest,demo_commit_oid:details?.demo_commit_oid??null},producer:{kind:'local',runner_version:'m2.2.0',runner_digest:digest(readFileSync(fileURLToPath(import.meta.url)))},controls:{policy_id:ref.policy_id,policy_digest:ref.policy_digest,controls_digest:ref.controls_digest,toolchain_digest:ref.toolchain_digest,baseline_status:'candidate',gate_digest:ref.files.find(e=>e.path==='scripts/zero-gate.mjs')?.sha256,pack_digest:ref.files.find(e=>e.path==='.modulator/pack.json')?.sha256},steps,artifacts,result:final,previous_run_id:null};
+      privateFile(join(runDir,'manifest.pending'),JSON.stringify(manifest,null,2)+'\n');
+      unlinkSync(join(runDir,'.lock'));
+      renameSync(join(runDir,'manifest.pending'),join(runDir,'manifest.json'));
     } catch { final = outcome({reason:'EVIDENCE_INCOMPLETE',exit:2}); evidence_relpath = null; }
   }
   return {schema_version:1,run_id,...final,evidence_relpath};

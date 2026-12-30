@@ -1,0 +1,618 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zerolang-modulator-blueprint.local/schemas/evidence.schema.json",
+  "title": "ZeroLang Modulator Blueprint Evidence Schema (v1)",
+  "description": "Draft 2020-12 JSON Schema definitions for M2.2 verification evidence artifacts.",
+  "$defs": {
+    "uuid_lower": {
+      "description": "Lowercase canonical UUID string (36 characters).",
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "nullable_uuid_lower": {
+      "description": "Lowercase canonical UUID string or null.",
+      "type": ["string", "null"],
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 UTC timestamp ending with Z.",
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 30,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$"
+    },
+    "git_oid": {
+      "description": "Lowercase Git SHA-1 (40 hex) or SHA-256 (64 hex) object ID.",
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 64,
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "nullable_git_oid": {
+      "description": "Lowercase Git object ID or null.",
+      "type": ["string", "null"],
+      "minLength": 40,
+      "maxLength": 64,
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "sha256_hex": {
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256_prefixed": {
+      "description": "Lowercase sha256:<64hex> digest.",
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "reason_code": {
+      "description": "Uppercase verification reason code.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "result_pass": {
+      "description": "Passing local verification result (exit 0).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "reason", "exit_code"],
+      "properties": {
+        "verdict": { "const": "VERIFIED" },
+        "reason": { "const": "LOCAL_ONLY" },
+        "exit_code": { "const": 0 }
+      }
+    },
+    "result_rejected": {
+      "description": "Rejected verification result paired strictly with exit code 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "reason", "exit_code"],
+      "properties": {
+        "verdict": { "const": "REJECTED" },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "const": 1 }
+      }
+    },
+    "result_blocked": {
+      "description": "Blocked verification result paired strictly with exit code 2.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "reason", "exit_code"],
+      "properties": {
+        "verdict": { "const": "BLOCKED" },
+        "reason": { "$ref": "#/$defs/reason_code" },
+        "exit_code": { "const": 2 }
+      }
+    },
+    "source_pass": {
+      "description": "Source identity metadata for a passing blueprint run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_id",
+        "profile",
+        "commit_oid",
+        "tree_oid",
+        "head_before",
+        "head_after",
+        "clean_before",
+        "clean_after",
+        "input_digest",
+        "demo_commit_oid"
+      ],
+      "properties": {
+        "repo_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "profile": { "enum": ["blueprint", "published"] },
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "tree_oid": { "$ref": "#/$defs/git_oid" },
+        "head_before": { "$ref": "#/$defs/git_oid" },
+        "head_after": { "$ref": "#/$defs/git_oid" },
+        "clean_before": { "const": true },
+        "clean_after": { "const": true },
+        "input_digest": { "$ref": "#/$defs/sha256_hex" },
+        "demo_commit_oid": { "$ref": "#/$defs/git_oid" }
+      }
+    },
+    "source_nonpass": {
+      "description": "Source identity metadata for a rejected or blocked run across stop points A-D and C2.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_id",
+        "profile",
+        "commit_oid",
+        "tree_oid",
+        "head_before",
+        "head_after",
+        "clean_before",
+        "clean_after",
+        "input_digest",
+        "demo_commit_oid"
+      ],
+      "properties": {
+        "repo_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "profile": { "enum": ["blueprint", "published"] },
+        "commit_oid": { "$ref": "#/$defs/git_oid" },
+        "tree_oid": { "$ref": "#/$defs/git_oid" },
+        "head_before": { "$ref": "#/$defs/git_oid" },
+        "head_after": { "$ref": "#/$defs/nullable_git_oid" },
+        "clean_before": { "const": true },
+        "clean_after": { "type": "boolean" },
+        "input_digest": { "$ref": "#/$defs/sha256_hex" },
+        "demo_commit_oid": { "$ref": "#/$defs/nullable_git_oid" }
+      }
+    },
+    "producer": {
+      "description": "Producer identity recorded in manifest.json; allows ci so verifier can return UNTRUSTED_PRODUCER.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "runner_version", "runner_digest"],
+      "properties": {
+        "kind": { "enum": ["local", "ci"] },
+        "runner_version": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^m[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "runner_digest": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "manifest_controls": {
+      "description": "Reviewed control digests bound into manifest.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "policy_digest",
+        "controls_digest",
+        "toolchain_digest",
+        "baseline_status",
+        "gate_digest",
+        "pack_digest"
+      ],
+      "properties": {
+        "policy_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "policy_digest": { "$ref": "#/$defs/sha256_hex" },
+        "controls_digest": { "$ref": "#/$defs/sha256_hex" },
+        "toolchain_digest": { "$ref": "#/$defs/sha256_hex" },
+        "baseline_status": { "const": "candidate" },
+        "gate_digest": { "$ref": "#/$defs/sha256_hex" },
+        "pack_digest": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "step_record": {
+      "description": "Single recorded execution step in manifest.steps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "check_id",
+        "status",
+        "reason",
+        "exit_code",
+        "signal",
+        "duration_ms",
+        "started_utc",
+        "finished_utc",
+        "stdout_ref",
+        "stderr_ref",
+        "expected_failure"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "check_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "status": { "enum": ["PASS", "FAIL", "SKIPPED"] },
+        "reason": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "exit_code": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "signal": {
+          "type": ["string", "null"],
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^SIG[A-Z0-9]+$"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "started_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "finished_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "stdout_ref": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "stderr_ref": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "expected_failure": { "type": "boolean" }
+      }
+    },
+    "steps_pass": {
+      "description": "Exact 24 recorded steps for a passing blueprint run.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/step_record" },
+      "minItems": 24,
+      "maxItems": 24
+    },
+    "steps_nonpass": {
+      "description": "0 to 24 recorded steps for a rejected or blocked run.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/step_record" },
+      "minItems": 0,
+      "maxItems": 24
+    },
+    "artifact_record": {
+      "description": "Single artifact digest entry; path syntax traversal is checked by verifier so it can return INVALID_PATH.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "size_bytes", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864
+        },
+        "sha256": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "artifacts_list": {
+      "description": "List of hashed evidence artifacts (always includes at least checks.json).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/artifact_record" },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "manifest_pass": {
+      "title": "Passing Evidence Manifest",
+      "description": "manifest.json contract for a passing run (VERIFIED / LOCAL_ONLY / exit 0).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "run_id",
+        "started_utc",
+        "finished_utc",
+        "source",
+        "producer",
+        "controls",
+        "steps",
+        "artifacts",
+        "result",
+        "previous_run_id"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "run_id": { "$ref": "#/$defs/uuid_lower" },
+        "started_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "finished_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "source": { "$ref": "#/$defs/source_pass" },
+        "producer": { "$ref": "#/$defs/producer" },
+        "controls": { "$ref": "#/$defs/manifest_controls" },
+        "steps": { "$ref": "#/$defs/steps_pass" },
+        "artifacts": { "$ref": "#/$defs/artifacts_list" },
+        "result": { "$ref": "#/$defs/result_pass" },
+        "previous_run_id": { "$ref": "#/$defs/nullable_uuid_lower" }
+      }
+    },
+    "manifest_rejected": {
+      "title": "Rejected Evidence Manifest",
+      "description": "manifest.json contract for a rejected run (REJECTED / exit 1).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "run_id",
+        "started_utc",
+        "finished_utc",
+        "source",
+        "producer",
+        "controls",
+        "steps",
+        "artifacts",
+        "result",
+        "previous_run_id"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "run_id": { "$ref": "#/$defs/uuid_lower" },
+        "started_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "finished_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "source": { "$ref": "#/$defs/source_nonpass" },
+        "producer": { "$ref": "#/$defs/producer" },
+        "controls": { "$ref": "#/$defs/manifest_controls" },
+        "steps": { "$ref": "#/$defs/steps_nonpass" },
+        "artifacts": { "$ref": "#/$defs/artifacts_list" },
+        "result": { "$ref": "#/$defs/result_rejected" },
+        "previous_run_id": { "$ref": "#/$defs/nullable_uuid_lower" }
+      }
+    },
+    "manifest_blocked": {
+      "title": "Blocked Evidence Manifest",
+      "description": "manifest.json contract for a blocked run (BLOCKED / exit 2).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "run_id",
+        "started_utc",
+        "finished_utc",
+        "source",
+        "producer",
+        "controls",
+        "steps",
+        "artifacts",
+        "result",
+        "previous_run_id"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "run_id": { "$ref": "#/$defs/uuid_lower" },
+        "started_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "finished_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "source": { "$ref": "#/$defs/source_nonpass" },
+        "producer": { "$ref": "#/$defs/producer" },
+        "controls": { "$ref": "#/$defs/manifest_controls" },
+        "steps": { "$ref": "#/$defs/steps_nonpass" },
+        "artifacts": { "$ref": "#/$defs/artifacts_list" },
+        "result": { "$ref": "#/$defs/result_blocked" },
+        "previous_run_id": { "$ref": "#/$defs/nullable_uuid_lower" }
+      }
+    },
+    "input_file_entry": {
+      "description": "Tracked source file entry recorded in inputs.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "mode", "blob_id", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "mode": { "enum": ["100644", "100755"] },
+        "blob_id": { "$ref": "#/$defs/git_oid" },
+        "sha256": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "inputs": {
+      "title": "Evidence Inputs Manifest",
+      "description": "inputs.json contract recorded by verify-runner.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "input_digest"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/input_file_entry" },
+          "minItems": 0,
+          "maxItems": 100000
+        },
+        "input_digest": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "tool_entry": {
+      "description": "Pinned executable entry in environment.json.tools.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/"
+        },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "versioned_tool_entry": {
+      "description": "Pinned executable entry requiring an explicit version (node, npm).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "version"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/"
+        },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "zero_tool_entry": {
+      "description": "Pinned zero CLI executable entry requiring version and target.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "version", "target"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/"
+        },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "tools_map": {
+      "description": "Pinned host toolchain map recorded in environment.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "npm",
+        "zero",
+        "guest-exec",
+        "modulator",
+        "bash",
+        "git"
+      ],
+      "properties": {
+        "node": { "$ref": "#/$defs/versioned_tool_entry" },
+        "npm": { "$ref": "#/$defs/versioned_tool_entry" },
+        "zero": { "$ref": "#/$defs/zero_tool_entry" },
+        "guest-exec": { "$ref": "#/$defs/tool_entry" },
+        "modulator": { "$ref": "#/$defs/tool_entry" },
+        "bash": { "$ref": "#/$defs/tool_entry" },
+        "git": { "$ref": "#/$defs/tool_entry" }
+      }
+    },
+    "environment": {
+      "title": "Evidence Environment Record",
+      "description": "environment.json contract recorded by verify-runner.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "arch",
+        "tools",
+        "catalog",
+        "preflight",
+        "hook_trust"
+      ],
+      "properties": {
+        "platform": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "arch": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tools": { "$ref": "#/$defs/tools_map" },
+        "catalog": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "preflight": { "enum": ["PASS", "FAIL"] },
+        "hook_trust": { "const": "unknown" }
+      }
+    },
+    "demo_bootstrap_hashes": {
+      "description": "SHA-256 hashes of the four reviewed files verified in the bootstrapped demo project.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scripts/zero-gate.mjs",
+        "scripts/lib/strict-json.mjs",
+        ".modulator/pack.json",
+        "package.json"
+      ],
+      "properties": {
+        "scripts/zero-gate.mjs": { "$ref": "#/$defs/sha256_hex" },
+        "scripts/lib/strict-json.mjs": { "$ref": "#/$defs/sha256_hex" },
+        ".modulator/pack.json": { "$ref": "#/$defs/sha256_hex" },
+        "package.json": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "checks_details": {
+      "title": "Completed Plan Checks Details",
+      "description": "M2.2 checks.json contract when plan() completes (includes demo_project_path and demo_bootstrap_hashes).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audit_available",
+        "revision",
+        "receipt_digest",
+        "receipt_stdout_sha256",
+        "demo_commit_oid",
+        "demo_project_path",
+        "demo_bootstrap_hashes"
+      ],
+      "properties": {
+        "audit_available": { "type": "boolean" },
+        "revision": { "$ref": "#/$defs/sha256_prefixed" },
+        "receipt_digest": { "$ref": "#/$defs/sha256_prefixed" },
+        "receipt_stdout_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "demo_commit_oid": { "$ref": "#/$defs/git_oid" },
+        "demo_project_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/"
+        },
+        "demo_bootstrap_hashes": { "$ref": "#/$defs/demo_bootstrap_hashes" }
+      }
+    },
+    "checks_rejected": {
+      "title": "Rejected Run Checks Record",
+      "description": "checks.json contract when a run stops before saving plan details with REJECTED / exit 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result"],
+      "properties": {
+        "result": { "$ref": "#/$defs/result_rejected" }
+      }
+    },
+    "checks_blocked": {
+      "title": "Blocked Run Checks Record",
+      "description": "checks.json contract when a run stops before saving plan details with BLOCKED / exit 2.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result"],
+      "properties": {
+        "result": { "$ref": "#/$defs/result_blocked" }
+      }
+    },
+    "public_case": {
+      "description": "Single public test case specification in demo/public.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "stdin_hex", "stdout", "exit"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stdin_hex": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536,
+          "pattern": "^(?:[0-9a-f]{2})*$"
+        },
+        "stdout": { "type": "string", "minLength": 0, "maxLength": 65536 },
+        "exit": { "type": "integer", "minimum": 0, "maximum": 255 }
+      }
+    },
+    "demo_public": {
+      "title": "Demo Public Cases",
+      "description": "demo/public.json contract matching tests/public.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cases"],
+      "properties": {
+        "cases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/public_case" },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      }
+    },
+    "demo_current": {
+      "title": "Demo Current Revision Pointer",
+      "description": "demo/current-before.json and demo/current-after.json contract matching current.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "digest"],
+      "properties": {
+        "schema": { "const": "zerolang-current-v1" },
+        "digest": { "$ref": "#/$defs/sha256_prefixed" }
+      }
+    }
+  }
+}

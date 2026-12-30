@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, symlinkSync, existsSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +8,8 @@ import { args, json, outcome, negative, gate, cases, audit, regression, compareO
 import { execute, git, identity, snapshot, checkSnapshot, tree, gitEnv } from '../scripts/lib/runner-io.mjs';
 import { compareControls, loadControl, toolsPreflight, catalogPreflight } from '../scripts/lib/runner-controls.mjs';
 import { plan } from '../scripts/lib/runner-plan.mjs';
+import { withDeadline } from '../scripts/lib/runner-lifecycle.mjs';
+import { createRunner } from '../scripts/verify-runner.mjs';
 const fixture = new URL('./fixtures/double-length/',import.meta.url);
 const expected = JSON.parse(readFileSync(new URL('tests.json',fixture))).cases;
 const policy = { cases:expected, verified_ranges:1, require_audit:false };
@@ -152,6 +154,7 @@ test('M2.1.3 compareControls pins templates/project/package.json automatically',
     'package.json',
     'templates/project/package.json',
     'scripts/init-zerolang-modulator.sh',
+    'schemas/evidence.schema.json',
     'regression/public-results.test.mjs',
     'regression/fixtures/double-length/leaf.hex',
     'regression/fixtures/double-length/stale.hex',
@@ -166,3 +169,213 @@ test('M2.1.3 compareControls pins templates/project/package.json automatically',
   rejects(()=>compareControls({files:base},drifted,'blueprint'),'CONTROL_DRIFT',2);
 });
 test('T06 published missing tracked receipt is blocked (plan double)',async()=> { const work=temp(),source=join(work,'snapshot'); mkdirSync(source); await assert.rejects(plan({request:{profile:'published'},ref:{policy},snapshot:source,work,step:()=>assert.fail('must not execute')}),e=>e.reason==='UNSUPPORTED_INPUT'); });
+
+// M2.2 Phase 2: Runner evidence hardening tests
+test('M2.2.2 post-run identity converts moved .git and moved repo into INPUT_CHANGED (1), preserving INCOMPLETE_RUN', t => {
+  const r1 = repo();
+  t.after(() => rmSync(r1.root, { recursive: true, force: true }));
+  identity(r1.request, true);
+  renameSync(join(r1.root, '.git'), join(r1.root, '.git-moved'));
+  rejects(() => identity(r1.request, false), 'INPUT_CHANGED', 1);
+
+  const r2 = repo();
+  const movedRoot = r2.root + '-moved';
+  t.after(() => rmSync(movedRoot, { recursive: true, force: true }));
+  identity(r2.request, true);
+  renameSync(r2.root, movedRoot);
+  rejects(() => identity(r2.request, false), 'INPUT_CHANGED', 1);
+
+  const r3 = repo();
+  t.after(() => rmSync(r3.root, { recursive: true, force: true }));
+  rejects(() => withDeadline(() => identity(r3.request, false), { ms: 0 }), 'INCOMPLETE_RUN', 2);
+});
+
+test('M2.2.2 plan saves raw demo Buffer files (public.json after public-cases) and returns demo_project_path and demo_bootstrap_hashes', async t => {
+  const work = temp(), source = join(work, 'snapshot'), project = join(work, 'project');
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  mkdirSync(source); mkdirSync(join(source, 'scripts'));
+  const put = (base, p, bytes) => { const parts = p.split('/'); parts.pop(); mkdirSync(join(base, ...parts), { recursive: true }); writeFileSync(join(base, p), bytes); };
+  const contents = {
+    'scripts/zero-gate.mjs': 'reviewed-gate\n',
+    'scripts/lib/strict-json.mjs': 'reviewed-strict\n',
+    '.modulator/pack.json': '{"reviewed":true}\n',
+    'package.json': '{"name":"root"}\n',
+    'templates/project/package.json': '{"name":"template"}\n',
+  };
+  const files = Object.entries(contents).map(([p, bytes]) => ({ path: p, sha256: digest(bytes) }));
+  for (const [p, bytes] of Object.entries(contents)) put(source, p, bytes);
+  for (const p of ['leaf.hex', 'stale.hex', 'spec-intent.md', 'tests.json']) put(source, 'regression/fixtures/double-length/' + p, readFileSync(new URL(p, fixture)));
+
+  const currentRaw = Buffer.from(JSON.stringify({ schema: 'zerolang-current-v1', digest: 'sha256:' + 'a'.repeat(64) }, null, 2) + '\n');
+  const publicRaw = Buffer.from(publicBytes);
+  const events = [];
+  const saved = new Map();
+  const fakeStep = async (id, tool, argv, cwd, mode) => {
+    events.push('step:' + id);
+    if (id === 'bootstrap') {
+      put(project, 'app', 'fixture');
+      put(project, 'current.json', currentRaw);
+      put(project, 'project.json', '{}');
+      put(project, 'intent.md', 'fixture');
+      put(project, 'tests/public.json', publicRaw);
+      put(project, 'revisions/example', 'fixture');
+      put(project, 'scripts/zero-gate.mjs', contents['scripts/zero-gate.mjs']);
+      put(project, 'scripts/lib/strict-json.mjs', contents['scripts/lib/strict-json.mjs']);
+      put(project, '.modulator/pack.json', contents['.modulator/pack.json']);
+      put(project, 'package.json', contents['templates/project/package.json']);
+    }
+    if (id === 'regression') return { ...step({}), stdout: 'ok 1 - baseline\n' };
+    if (id === 'placeholder') return { exit_code: 1, stderr: 'unedited starter placeholder' };
+    if (id === 'stale') return { exit_code: 1, stderr: 'Unpublished edits' };
+    if (id === 'npm-test' || id.startsWith('gate-')) return step(good(project));
+    if (id === 'public-cases') return step(report);
+    if (id === 'receipt') return step({ ok: true, code: 'verified', revision: 'sha256:' + 'a'.repeat(64), receipt_digest: 'sha256:' + 'd'.repeat(64), ranges: 1, cases: 3 });
+    if (id === 'demo-sha') return { ...step({}), stdout: 'b'.repeat(40) + '\n' };
+    return step({ ok: true });
+  };
+  const save = (relPath, bytes) => {
+    events.push('save:' + relPath);
+    assert.equal(Buffer.isBuffer(bytes), true, `${relPath} must be saved as raw Buffer`);
+    saved.set(relPath, Buffer.from(bytes));
+  };
+
+  const result = await plan({ request: { profile: 'blueprint' }, ref: { files, policy: { ...policy, regression_names: ['baseline'] } }, snapshot: source, work, step: fakeStep, save });
+  assert.equal(result.demo_project_path, project);
+  assert.deepEqual(result.demo_bootstrap_hashes, {
+    'scripts/zero-gate.mjs': digest(contents['scripts/zero-gate.mjs']),
+    'scripts/lib/strict-json.mjs': digest(contents['scripts/lib/strict-json.mjs']),
+    '.modulator/pack.json': digest(contents['.modulator/pack.json']),
+    'package.json': digest(contents['templates/project/package.json']),
+  });
+  assert.deepEqual(saved.get('demo/current-before.json'), currentRaw);
+  assert.deepEqual(saved.get('demo/public.json'), publicRaw);
+  assert.deepEqual(saved.get('demo/current-after.json'), currentRaw);
+  assert.ok(events.indexOf('save:demo/public.json') > events.indexOf('step:public-cases'), 'demo/public.json must be read and saved after public-cases');
+  assert.ok(events.indexOf('save:demo/current-before.json') < events.indexOf('step:receipt'));
+  assert.ok(events.indexOf('save:demo/current-after.json') > events.indexOf('step:demo-sha'));
+});
+
+function makeSimulatedRunnerFixture(t, overrides = {}) {
+  const evidence = temp(), repoDir = temp();
+  t.after(() => rmSync(evidence, { recursive: true, force: true }));
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
+  const before = { commit_oid: 'a'.repeat(40), tree_oid: 'b'.repeat(40), input_digest: digest('inputs'), entries: [] };
+  const ref = {
+    evidence_root: evidence,
+    repo_id: 'synthetic-runner',
+    policy_id: 'synthetic-policy',
+    policy_digest: digest('policy'),
+    toolchain_digest: digest('tools'),
+    controls_digest: digest('controls'),
+    files: [
+      { path: 'scripts/zero-gate.mjs', mode: '100755', sha256: digest('gate') },
+      { path: '.modulator/pack.json', mode: '100644', sha256: digest('pack') },
+    ],
+    catalog: { id: 'synthetic-cat' },
+    tools: {
+      npm: { path: '/fake/npm', version: '11.21.3' },
+      zero: { path: '/fake/zero', version: '0.20.0', target: 'linux-x86_64' },
+    },
+  };
+  const run = createRunner({
+    launchIdentity: () => {},
+    loadControl: () => ref,
+    identity: () => before,
+    compareControls: () => {},
+    toolsPreflight: () => {},
+    snapshot: (_r, _e, dest) => mkdirSync(dest),
+    checkSnapshot: () => {},
+    environment: () => ({}),
+    execute: async (tool, argv) => ({
+      exit_code: 0, signal: null, incomplete: false, unavailable: false, cleanup_verified: true,
+      stdout: argv[0] === '--version' ? (tool === '/fake/npm' ? '11.21.3\n' : 'zero 0.20.0 (linux-x86_64)\n') : '{"ok":true,"total_scanned":1}\n',
+      stderr: '', duration_ms: 1, started_utc: '2026-01-15T10:00:00.000Z', finished_utc: '2026-01-15T10:00:00.001Z',
+    }),
+    plan: async ({ save }) => {
+      save('demo/public.json', Buffer.from('{"cases":[{"name":"empty","stdin_hex":"","stdout":"0\\n","exit":0}]}\n'));
+      return { demo_commit_oid: 'c'.repeat(40) };
+    },
+    ...overrides,
+  });
+  return { evidence, repoDir, before, run };
+}
+
+test('M2.2.2 verify-runner saves raw Buffer bytes, sets runner_version m2.2.0, and removes .lock before final manifest', async t => {
+  const rawBuf = Buffer.from('{"cases":[{"name":"empty","stdin_hex":"","stdout":"0\\n","exit":0}]}\n');
+  const { evidence, repoDir, before, run } = makeSimulatedRunnerFixture(t, {
+    plan: async ({ save }) => {
+      save('demo/public.json', rawBuf);
+      return { demo_commit_oid: 'c'.repeat(40) };
+    },
+  });
+  const res = await run(['--repo', repoDir, '--profile', 'blueprint', '--sha', before.commit_oid, '--control', 'fixture']);
+  assert.equal(res.verdict, 'VERIFIED');
+  assert.equal(res.exit_code, 0);
+  const runDir = join(evidence, res.run_id);
+  assert.equal(existsSync(join(runDir, '.lock')), false, '.lock must be removed before rename');
+  assert.equal(existsSync(join(runDir, 'manifest.pending')), false);
+  assert.equal(existsSync(join(runDir, 'manifest.json')), true);
+
+  const savedBytes = readFileSync(join(runDir, 'demo/public.json'));
+  assert.deepEqual(savedBytes, rawBuf, 'Buffer must be written as raw bytes, not JSON.stringify(Buffer)');
+  const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.producer.runner_version, 'm2.2.0');
+  const pubArtifact = manifest.artifacts.find(a => a.path === 'demo/public.json');
+  assert.equal(pubArtifact.size_bytes, rawBuf.length);
+  assert.equal(pubArtifact.sha256, digest(rawBuf));
+});
+
+test('M2.2.2 verify-runner does not write manifest.json if .lock cannot be removed', async t => {
+  const fixedId = '11111111-2222-4333-8444-555555555555';
+  let evidenceDir;
+  const { evidence, repoDir, before, run } = makeSimulatedRunnerFixture(t, {
+    randomUUID: () => fixedId,
+    plan: async () => {
+      // Remove .lock prematurely so unlinkSync fails before renameSync.
+      unlinkSync(join(evidenceDir, fixedId, '.lock'));
+      return { demo_commit_oid: 'c'.repeat(40) };
+    },
+  });
+  evidenceDir = evidence;
+  const res = await run(['--repo', repoDir, '--profile', 'blueprint', '--sha', before.commit_oid, '--control', 'fixture']);
+  assert.equal(res.verdict, 'BLOCKED');
+  assert.equal(res.reason, 'EVIDENCE_INCOMPLETE');
+  assert.equal(res.exit_code, 2);
+  assert.equal(res.evidence_relpath, null);
+  assert.equal(existsSync(join(evidence, fixedId, 'manifest.json')), false, 'manifest.json must not exist if .lock unlink fails');
+});
+
+for (const withChecks of [false, true]) {
+  test(`M2.2.2 T26 runner rejects colliding run_id without overwriting existing run (withChecks=${withChecks})`, async t => {
+    const fixedId = '22222222-3333-4444-8555-666666666666';
+    const { evidence, repoDir, before, run } = makeSimulatedRunnerFixture(t, {
+      randomUUID: () => fixedId,
+    });
+    const existingDir = join(evidence, fixedId);
+    mkdirSync(existingDir, { mode: 0o700 });
+    const oldManifest = '{"preserved":"original-manifest"}\n';
+    const oldChecks = '{"preserved":"original-checks"}\n';
+    writeFileSync(join(existingDir, 'manifest.json'), oldManifest, { mode: 0o600 });
+    if (withChecks) writeFileSync(join(existingDir, 'checks.json'), oldChecks, { mode: 0o600 });
+
+    const res = await run(['--repo', repoDir, '--profile', 'blueprint', '--sha', before.commit_oid, '--control', 'fixture']);
+    assert.equal(res.verdict, 'BLOCKED');
+    assert.equal(res.reason, 'RUN_CONFLICT');
+    assert.equal(res.exit_code, 2);
+    assert.equal(res.run_id, null);
+    assert.equal(res.evidence_relpath, null);
+    assert.equal(readFileSync(join(existingDir, 'manifest.json'), 'utf8'), oldManifest);
+    if (withChecks) assert.equal(readFileSync(join(existingDir, 'checks.json'), 'utf8'), oldChecks);
+    else assert.equal(existsSync(join(existingDir, 'checks.json')), false);
+  });
+}
+
+test('M2.2.2 T26 EEXIST thrown inside plan remains INCOMPLETE_RUN (2), not RUN_CONFLICT', async t => {
+  const { repoDir, before, run } = makeSimulatedRunnerFixture(t, {
+    plan: async () => { throw Object.assign(new Error('already exists'), { code: 'EEXIST' }); },
+  });
+  const res = await run(['--repo', repoDir, '--profile', 'blueprint', '--sha', before.commit_oid, '--control', 'fixture']);
+  assert.equal(res.verdict, 'BLOCKED');
+  assert.equal(res.reason, 'INCOMPLETE_RUN');
+  assert.equal(res.exit_code, 2);
+});

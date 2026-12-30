@@ -22,6 +22,23 @@ export function toolFile(t, name) {
   const s = lstatSync(t.path);
   if (!s.isFile() || !(s.mode & 0o111) || s.mode & 0o022 || digest(readFileSync(t.path)) !== t.sha256) fail('CONTROL_DRIFT', 2, {path:name,expected:t.sha256,actual:s.isFile()?digest(readFileSync(t.path)):null});
 }
+function pinnedOwnDir(runnerRoot, relDir) {
+  checkpoint();
+  const dirPath = join(runnerRoot, relDir);
+  let dirStat;
+  try {
+    dirStat = lstatSync(dirPath);
+  } catch {
+    fail('CONTROL_DRIFT');
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) fail('CONTROL_DRIFT');
+  try {
+    return inventory(dirPath).map(e => relDir + '/' + e.path);
+  } catch (error) {
+    if (error?.reason === 'INCOMPLETE_RUN') throw error;
+    fail('CONTROL_DRIFT');
+  }
+}
 export function loadControl(request) {
   const root = join(homedir(), '.config/zero-blueprint');
   const registryPath = join(root, 'registry.json'), referencePath = join(root, 'controls', request.control, 'reference.json');
@@ -41,21 +58,29 @@ export function loadControl(request) {
     for (const e of list) if (!safePath(e.path) || !sha(e.sha256) || !['100644','100755'].includes(e.mode)) fail('CONTROL_DRIFT');
   }
   const runnerRoot = fileURLToPath(new URL('../../', import.meta.url));
-  const ownFiles = inventory(join(runnerRoot, 'scripts/lib')).map(e => 'scripts/lib/' + e.path).concat('scripts/verify-runner.mjs');
+  const ownFiles = [
+    ...pinnedOwnDir(runnerRoot, 'scripts/lib'),
+    ...pinnedOwnDir(runnerRoot, 'schemas'),
+    'scripts/verify-runner.mjs',
+    'scripts/verify-evidence.mjs',
+    'schemas/evidence.schema.json',
+  ];
   if (ownFiles.some(p => !ref.runner_files.some(e => e.path === p))) fail('CONTROL_DRIFT');
   for (const e of ref.runner_files) {
     checkpoint();
-    const path = join(runnerRoot, e.path), s = lstatSync(path);
+    const path = join(runnerRoot, e.path);
+    let s;
+    try { s = lstatSync(path); } catch { fail('CONTROL_DRIFT', 2, { path: e.path, expected: e.sha256, actual: null }); }
     if (!s.isFile() || s.isSymbolicLink() || digest(readFileSync(path)) !== e.sha256 || ((s.mode & 0o111) ? '100755' : '100644') !== e.mode) fail('CONTROL_DRIFT', 2, { path: e.path, expected: e.sha256, actual: s.isFile() ? digest(readFileSync(path)) : null });
   }
   return { ...ref, controls_digest: digest(bytes), evidence_root: registry.evidence_root };
 }
 export function compareControls(ref, entries, profile) {
   const required = ['scripts/zero-gate.mjs', '.modulator/pack.json', 'package.json'];
-  if (profile === 'blueprint') required.push('scripts/init-zerolang-modulator.sh', 'regression/public-results.test.mjs', 'regression/fixtures/double-length/leaf.hex', 'regression/fixtures/double-length/stale.hex', 'regression/fixtures/double-length/spec-intent.md', 'regression/fixtures/double-length/tests.json');
+  if (profile === 'blueprint') required.push('scripts/init-zerolang-modulator.sh', 'schemas/evidence.schema.json', 'regression/public-results.test.mjs', 'regression/fixtures/double-length/leaf.hex', 'regression/fixtures/double-length/stale.hex', 'regression/fixtures/double-length/spec-intent.md', 'regression/fixtures/double-length/tests.json');
   // All executable/control surfaces are pinned, including npm hooks/config,
   // dependencies, and fixture inputs. Unlisted additions fail closed.
-  for (const e of entries) if (/^(?:scripts\/|regression\/|\.modulator\/|node_modules\/)|(?:^|\/)(?:package(?:-lock)?\.json|\.npmrc|npm-shrinkwrap\.json|toolchain\.lock\.json)$/.test(e.path)) required.push(e.path);
+  for (const e of entries) if (/^(?:scripts\/|regression\/|schemas\/|\.modulator\/|node_modules\/)|(?:^|\/)(?:package(?:-lock)?\.json|\.npmrc|npm-shrinkwrap\.json|toolchain\.lock\.json)$/.test(e.path)) required.push(e.path);
   if (required.some(p => !ref.files.some(e => e.path === p))) fail('CONTROL_DRIFT');
   for (const e of ref.files) {
     checkpoint();
