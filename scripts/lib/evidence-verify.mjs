@@ -233,7 +233,8 @@ function buildStepInput(stepRec, artifactMap) {
 }
 
 function recomputeBlueprint24Steps({ manifest, ref, artifactMap, checks, currentBefore, currentAfter }) {
-  if (manifest.steps.length !== BLUEPRINT_STEP_IDS.length) fail('EVIDENCE_MISMATCH', 1);
+  try {
+    if (manifest.steps.length !== BLUEPRINT_STEP_IDS.length) fail('EVIDENCE_MISMATCH', 1);
   const stepById = new Map();
   for (let i = 0; i < BLUEPRINT_STEP_IDS.length; i++) {
     const rec = manifest.steps[i];
@@ -464,11 +465,15 @@ function recomputeBlueprint24Steps({ manifest, ref, artifactMap, checks, current
   asMismatch(() => checkGateReceipt(gate(postGateSt, ref.policy, checks.demo_project_path), rec));
   if (currentAfter.digest !== rec.revision) fail('EVIDENCE_MISMATCH', 1);
 
-  // Step 24: demo-sha
-  const demoShaSt = stepById.get('demo-sha');
-  asMismatch(() => completed(demoShaSt));
-  const demoSha = demoShaSt.stdout.trim();
-  if (!OID_RE.test(demoSha) || demoSha !== checks.demo_commit_oid || demoSha !== manifest.source.demo_commit_oid) {
+    // Step 24: demo-sha
+    const demoShaSt = stepById.get('demo-sha');
+    asMismatch(() => completed(demoShaSt));
+    const demoSha = demoShaSt.stdout.trim();
+    if (!OID_RE.test(demoSha) || demoSha !== checks.demo_commit_oid || demoSha !== manifest.source.demo_commit_oid) {
+      fail('EVIDENCE_MISMATCH', 1);
+    }
+  } catch (error) {
+    if (error instanceof Failure) throw error;
     fail('EVIDENCE_MISMATCH', 1);
   }
 }
@@ -698,6 +703,8 @@ export function createEvidenceVerifier(overrides = {}) {
             currentAfter: currentAfterObj,
           });
         } else {
+          if (manifest.steps.length >= 13 && !hasCurBefore) fail('EVIDENCE_INCOMPLETE', 2);
+          if (manifest.steps.length >= 18 && !hasDemoPub) fail('EVIDENCE_INCOMPLETE', 2);
           if (
             checksObj.result.verdict !== manifest.result.verdict ||
             checksObj.result.reason !== manifest.result.reason ||

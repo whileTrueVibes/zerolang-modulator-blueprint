@@ -1664,3 +1664,164 @@ test('M2.2 §2.2 IO guards: symlink evidence_root, FIFO in runDir, and total run
   });
   assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'BLOCKED', 'EVIDENCE_INCOMPLETE', 2);
 });
+
+// ============================================================================
+// M2.2 Closeout Fix §2: M1, M2, and M3 regression tests
+// ============================================================================
+test('M2.2 fix M1: malformed step JSON types return EVIDENCE_MISMATCH (1) and invalid UTF-8 stays EVIDENCE_INCOMPLETE (2)', t => {
+  const cases = [
+    {
+      name: 'publish cases[0] = null',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/publish/stdout.log');
+        j.cases[0] = null;
+        writeJson('steps/publish/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'audit elf.elf.regions is object',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/audit/stdout.log');
+        j.elf.elf.regions = { leaf_main: {} };
+        writeJson('steps/audit/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'audit elf.elf.regions = [null]',
+      mutate: ({ readJson, writeJson }) => {
+        const j = readJson('steps/audit/stdout.log');
+        j.elf.elf.regions = [null];
+        writeJson('steps/audit/stdout.log', j);
+      },
+      expected: ['REJECTED', 'EVIDENCE_MISMATCH', 1],
+    },
+    {
+      name: 'non-UTF-8 step log stays EVIDENCE_INCOMPLETE',
+      mutate: ({ writeRaw }) => {
+        writeRaw('steps/version-npm/stdout.log', Buffer.from([0x31, 0xfe, 0x0a]));
+      },
+      expected: ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+  ];
+
+  for (const tc of cases) {
+    const ctx = createSyntheticEnvironment(t);
+    tamperAndRehash(ctx.bundle.runDir, tc.mutate);
+    const res = runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence);
+    assert.equal(res.cli.reason, tc.expected[1], `${tc.name}: got ${JSON.stringify(res.cli)}`);
+    assertCliShape(res.cli, tc.expected[0], tc.expected[1], tc.expected[2]);
+  }
+});
+
+test('M2.2 fix M2: non-passing checks_result demo file requirements for REJECTED and BLOCKED', t => {
+  const shapes = [
+    {
+      label: '13 steps without current-before.json',
+      stepCount: 13, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false,
+      expectedFor: () => ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      label: '18 steps without public.json (with current-before.json)',
+      stepCount: 18, includeDemoBefore: true, includeDemoPublic: false, includeDemoAfter: false,
+      expectedFor: () => ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      label: '18 steps without current-before.json or public.json',
+      stepCount: 18, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false,
+      expectedFor: () => ['BLOCKED', 'EVIDENCE_INCOMPLETE', 2],
+    },
+    {
+      label: '12 steps without demo files',
+      stepCount: 12, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false,
+      expectedFor: v => v === 'REJECTED' ? ['REJECTED', 'RUN_FAILED', 1] : ['BLOCKED', 'RUN_BLOCKED', 2],
+    },
+    {
+      label: '17 steps with only current-before.json',
+      stepCount: 17, includeDemoBefore: true, includeDemoPublic: false, includeDemoAfter: false,
+      expectedFor: v => v === 'REJECTED' ? ['REJECTED', 'RUN_FAILED', 1] : ['BLOCKED', 'RUN_BLOCKED', 2],
+    },
+    {
+      label: '24 steps without current-after.json',
+      stepCount: 24, includeDemoBefore: true, includeDemoPublic: true, includeDemoAfter: false,
+      expectedFor: v => v === 'REJECTED' ? ['REJECTED', 'RUN_FAILED', 1] : ['BLOCKED', 'RUN_BLOCKED', 2],
+    },
+  ];
+
+  const results = [
+    { verdict: 'REJECTED', reason: 'PROCESS_FAILED', exit_code: 1 },
+    { verdict: 'BLOCKED', reason: 'PROCESS_TIMEOUT', exit_code: 2 },
+  ];
+
+  for (const resultOverride of results) {
+    for (const shape of shapes) {
+      const name = `${resultOverride.verdict} ${shape.label}`;
+      const ctx = createSyntheticEnvironment(t);
+      writeSyntheticBundle({
+        evidenceRoot: ctx.evidenceRoot,
+        runId: ctx.runId,
+        sha: ctx.sha,
+        treeOid: ctx.treeOid,
+        commitEntries: ctx.commitEntries,
+        inputDigest: ctx.inputDigest,
+        reference: ctx.reference,
+        controlsDigest: ctx.controlsDigest,
+        mode: 'fail',
+        resultOverride,
+        stepCount: shape.stepCount,
+        includeInputs: true,
+        includeEnv: true,
+        includeDemoBefore: shape.includeDemoBefore,
+        includeDemoPublic: shape.includeDemoPublic,
+        includeDemoAfter: shape.includeDemoAfter,
+        checksShape: 'result',
+      });
+      const expected = shape.expectedFor(resultOverride.verdict);
+      const res = runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence);
+      assert.equal(res.cli.reason, expected[1], `${name}: got ${JSON.stringify(res.cli)}`);
+      assertCliShape(res.cli, expected[0], expected[1], expected[2]);
+    }
+  }
+});
+
+test('M2.2 fix M3: duplicate publish.cases names and checks.json verdict mismatch with same reason', t => {
+  // 1. publish.cases has 3 entries with duplicate names
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ readJson, writeJson }) => {
+    const j = readJson('steps/publish/stdout.log');
+    j.cases = [j.cases[0], { ...j.cases[0] }, { ...j.cases[0] }];
+    writeJson('steps/publish/stdout.log', j);
+  });
+  const res1 = runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence);
+  assert.equal(res1.cli.reason, 'EVIDENCE_MISMATCH', `publish.cases duplicate names: got ${JSON.stringify(res1.cli)}`);
+  assertCliShape(res1.cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // 2. checks.json and manifest have different verdict with the same reason
+  const ctx2 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx2.evidenceRoot,
+    runId: ctx2.runId,
+    sha: ctx2.sha,
+    treeOid: ctx2.treeOid,
+    commitEntries: ctx2.commitEntries,
+    inputDigest: ctx2.inputDigest,
+    reference: ctx2.reference,
+    controlsDigest: ctx2.controlsDigest,
+    mode: 'fail',
+    resultOverride: { verdict: 'REJECTED', reason: 'INPUT_CHANGED', exit_code: 1 },
+    stepCount: 0,
+    includeInputs: false,
+    includeEnv: false,
+    includeDemoBefore: false,
+    includeDemoPublic: false,
+    includeDemoAfter: false,
+    checksShape: 'result',
+  });
+  tamperAndRehash(ctx2.bundle.runDir, ({ writeJson }) => {
+    writeJson('checks.json', { result: { verdict: 'BLOCKED', reason: 'INPUT_CHANGED', exit_code: 2 } });
+  });
+  const res2 = runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence);
+  assert.equal(res2.cli.reason, 'EVIDENCE_MISMATCH', `checks.json verdict mismatch with same reason: got ${JSON.stringify(res2.cli)}`);
+  assertCliShape(res2.cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
