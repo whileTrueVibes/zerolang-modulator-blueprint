@@ -106,7 +106,7 @@ tail -n 10 /tmp/regression.tap
 npm test
 echo "npm test exit=$?"
 
-# 3. [สำหรับผู้รีวิวเมื่อมี controls จริง] รัน verify-runner ด้วย path จริง (ห้ามเรียกผ่าน symlink)
+# 3. [สำหรับผู้รีวิวเมื่อมี controls จริง] รัน verify-runner
 #    หมายเหตุ: หาก stdout ว่างให้ถือว่าไม่ผ่านแม้ exit code เป็น 0
 node /home/USER/src/zerolang-modulator-blueprint/scripts/verify-runner.mjs \
   --repo /home/USER/src/zerolang-modulator-blueprint \
@@ -115,7 +115,7 @@ node /home/USER/src/zerolang-modulator-blueprint/scripts/verify-runner.mjs \
   --control <control-id>
 echo "runner exit=$?"
 
-# 4. [สำหรับผู้รีวิวเมื่อมี controls จริง] นำ <run-id> ที่ได้มารัน verify-evidence ด้วย path จริง (ห้ามเรียกผ่าน symlink)
+# 4. [สำหรับผู้รีวิวเมื่อมี controls จริง] นำ <run-id> ที่ได้มารัน verify-evidence
 #    หมายเหตุ: หาก stdout ว่างให้ถือว่าไม่ผ่านแม้ exit code เป็น 0
 node /home/USER/src/zerolang-modulator-blueprint/scripts/verify-evidence.mjs \
   --run-id <run-id> \

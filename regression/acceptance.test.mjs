@@ -933,3 +933,61 @@ test('R2 policy & validator: duplicate quorum role and validateVerifierResult fa
   extraField.cli.extra = 'unexpected';
   assert.equal(validateVerifierResult(extraField).ok, false);
 });
+
+// --- R5: Runner and verifier symlink entrypoint tests ---
+
+test('R5 CLI: verify-runner.mjs and verify-evidence.mjs via file or directory symlink return USAGE/INVALID_ARGUMENT exit 64', t => {
+  const linkBase = mkdtempSync(join(tmpdir(), 'm23-r5-symlink-'));
+  t.after(() => rmSync(linkBase, { recursive: true, force: true }));
+
+  const runnerLink = join(linkBase, 'runner-link.mjs');
+  const evidenceLink = join(linkBase, 'evidence-link.mjs');
+  const dirLink = join(linkBase, 'scripts-link');
+  symlinkSync(join(repoRoot, 'scripts/verify-runner.mjs'), runnerLink);
+  symlinkSync(join(repoRoot, 'scripts/verify-evidence.mjs'), evidenceLink);
+  symlinkSync(join(repoRoot, 'scripts'), dirLink);
+
+  const targets = [
+    runnerLink,
+    join(dirLink, 'verify-runner.mjs'),
+    evidenceLink,
+    join(dirLink, 'verify-evidence.mjs'),
+  ];
+
+  for (const entryPath of targets) {
+    const res = spawnSync(
+      process.execPath,
+      [entryPath, '--bogus-flag'],
+      { encoding: 'utf8', timeout: 15000 }
+    );
+    assert.equal(res.error, undefined, res.error?.message);
+    assert.equal(res.status, 64, `Expected exit 64 for ${entryPath}, got ${res.status}: ${res.stdout} ${res.stderr}`);
+    const lines = res.stdout.split('\n').filter(Boolean);
+    assert.equal(lines.length, 1, `Expected single-line JSON stdout for ${entryPath}, got: ${res.stdout}`);
+    const parsed = JSON.parse(lines[0]);
+    assert.equal(parsed.verdict, 'USAGE');
+    assert.equal(parsed.reason, 'INVALID_ARGUMENT');
+    assert.equal(parsed.exit_code, 64);
+  }
+});
+
+test('R5 module import: importing verify-runner.mjs and verify-evidence.mjs does not execute CLI', () => {
+  const runnerUrl = pathToFileURL(join(repoRoot, 'scripts/verify-runner.mjs')).href;
+  const evidenceUrl = pathToFileURL(join(repoRoot, 'scripts/verify-evidence.mjs')).href;
+  const script = [
+    `import { run } from ${JSON.stringify(runnerUrl)};`,
+    `import { verifyEvidence } from ${JSON.stringify(evidenceUrl)};`,
+    `process.stdout.write(JSON.stringify({ runner: typeof run, verifier: typeof verifyEvidence }) + '\\n');`,
+  ].join(' ');
+
+  const res = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script, '--', '--bogus-flag'],
+    { encoding: 'utf8', timeout: 15000 }
+  );
+  assert.equal(res.error, undefined, res.error?.message);
+  assert.equal(res.status, 0, res.stderr);
+  const lines = res.stdout.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, `Expected only module marker output, got: ${res.stdout}`);
+  assert.deepEqual(JSON.parse(lines[0]), { runner: 'function', verifier: 'function' });
+});

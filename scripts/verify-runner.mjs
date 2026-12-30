@@ -9,6 +9,7 @@ import { launchIdentity, identity, snapshot, checkSnapshot, execute, privateFile
 import { loadControl, compareControls, toolsPreflight, environment } from './lib/runner-controls.mjs';
 import { plan } from './lib/runner-plan.mjs';
 import { requireEvaluator } from './lib/runner-evaluator.mjs';
+import { isEntrypoint } from './lib/entrypoint.mjs';
 // Dependency injection is an in-process test seam, never a CLI/config option.
 // The exported production run below is bound to these concrete services.
 export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
@@ -111,6 +112,6 @@ export function createRunner(overrides = {}, {deadlineMs = 600000, now} = {}) {
   }
 }
 export const run = createRunner();
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntrypoint(import.meta.url)) {
   const result = await run(process.argv.slice(2)); process.stdout.write(JSON.stringify(result)+'\n'); process.exitCode = result.exit_code;
 }

@@ -2,12 +2,12 @@
 // Read-only CLI entrypoint for M2.2 evidence verification.
 // VERIFIED / LOCAL_ONLY certifies only the exact commit `--sha` under
 // `--control`, never current HEAD or the working tree.
-import { fileURLToPath } from 'node:url';
 import { createEvidenceVerifier, verifyEvidence } from './lib/evidence-verify.mjs';
+import { isEntrypoint } from './lib/entrypoint.mjs';
 
 export { createEvidenceVerifier, verifyEvidence };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntrypoint(import.meta.url)) {
   try {
     const result = verifyEvidence(process.argv.slice(2));
     process.stdout.write(JSON.stringify(result.cli) + '\n');

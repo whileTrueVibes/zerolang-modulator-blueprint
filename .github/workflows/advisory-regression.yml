@@ -33,7 +33,7 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_SHA: ${{ github.workflow_sha || github.workflow_ref }}
-          TEST_FLOOR: '531'
+          TEST_FLOOR: '533'
         run: |
           set -euo pipefail
 
