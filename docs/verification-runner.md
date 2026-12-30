@@ -2,7 +2,7 @@
 
 เอกสารนี้เป็นคู่มือภาษาไทยสำหรับการเตรียมเครื่อง การตรวจสอบความถูกต้องของโค้ดด้วย `verify-runner`, `verify-evidence`, และ `acceptance-gate` รวมถึงตัวอย่างงานจำลองสำหรับ Local Pilot ในขอบเขต M2
 
-> **สถานะเอกสาร:** คำสั่งในคู่มือนี้ตรงกับโค้ดใน M2.3 โดยคำสั่งที่ต้องใช้ controls จริง (`verify-runner`, `verify-evidence`, `acceptance-gate` บน repo จริง) ให้ผู้รีวิวซ้อมบนเครื่องจริงหลังติดตั้ง controls แล้ว
+> **สถานะเอกสาร:** คำสั่ง `verify-runner`, `verify-evidence`, และ `acceptance-gate` ในคู่มือนี้ซ้อมจริงบน Host แล้วที่ `main` SHA `79ffeea1c6d54b8d3e1d7adedcf85fce39c19804`
 
 ---
 
@@ -57,18 +57,21 @@ ls -la /home/USER/.config/zero-blueprint/controls/<control-id>/reference.json
 
 ### ขั้นตอนซ้อมในโฟลเดอร์ชั่วคราว
 
-> **คำเตือนก่อนรัน `init-zerolang-modulator.sh`:** สคริปต์นี้ไม่รับ directory ที่มีอยู่แล้ว (ต้องส่งพาธลูกที่ยังไม่มีอยู่จริง) และจะเพิ่มการอนุมัติ (approval) ลงใน trust store จริงที่ `/home/USER/.local/state/modulator/trust-store.json` เมื่อซ้อมเสร็จให้ถอนสิทธิ์ด้วยคำสั่ง `modulator trust revoke` ด้านล่างทุกครั้ง
+> **คำเตือนก่อนรัน `init-zerolang-modulator.sh`:** สคริปต์นี้ไม่รับ directory ที่มีอยู่แล้ว (ต้องส่งพาธลูกที่ยังไม่มีอยู่จริง) ให้ตั้ง `export MODULATOR_STATE_DIR="$DEMO_ROOT/state"` และสร้างโฟลเดอร์ด้วย `mkdir -m 700` ก่อนรัน init เพื่อไม่ให้แตะ trust store จริงใน `/home/USER/.local/state/modulator/` (ผู้รีวิวยืนยันแล้วว่า trust store จริงไม่เปลี่ยน)
 
 ```bash
-# เตรียมโฟลเดอร์รากชั่วคราว แล้วชี้ DEMO_DIR ไปยังพาธลูกที่ยังไม่ถูกสร้าง
+# เตรียมโฟลเดอร์รากชั่วคราว แยก MODULATOR_STATE_DIR และชี้ DEMO_DIR ไปยังพาธลูกที่ยังไม่ถูกสร้าง
 DEMO_ROOT="$(mktemp -d /tmp/pilot-demo-XXXXXX)"
+mkdir -m 700 "$DEMO_ROOT/state"
+export MODULATOR_STATE_DIR="$DEMO_ROOT/state"
 DEMO_DIR="$DEMO_ROOT/demo"
 bash /home/USER/src/zerolang-modulator-blueprint/scripts/init-zerolang-modulator.sh "$DEMO_DIR"
 cd "$DEMO_DIR"
 
 # หมายเหตุ: ก่อนรัน zero write ตัว gate (node scripts/zero-gate.mjs) จะปฏิเสธโปรเจกต์ใหม่ ซึ่งเป็นพฤติกรรมที่ถูกต้อง
 
-# หลัง agent แก้ spec-intent.md, tests.json, leaf.hex แล้ว:
+# ให้ agent แก้ spec-intent.md, tests.json, leaf.hex ให้ตรงงานก่อน ถ้าข้ามขั้นนี้ zero write จะคืน revision-exists
+# ตัวอย่างที่ผ่านแล้วอยู่ใน regression/fixtures/double-length/ ของ repo หลัก
 zero verify-leaf --file leaf.hex
 zero fmt --file leaf.hex
 zero lint --file leaf.hex
@@ -80,8 +83,9 @@ git diff
 node scripts/zero-gate.mjs
 # ผลที่คาดของ gate ต้องมี: "ok":true, "recorded_cases":3, "receipt":"verified"
 
-# เมื่อซ้อมเสร็จ ให้ถอน approval ออกจาก trust store จริง และลบโฟลเดอร์ชั่วคราว
-modulator trust revoke zerolang-verified-workflow --repo "$DEMO_DIR"
+# เมื่อซ้อมเสร็จ ให้ลบโฟลเดอร์ชั่วคราว (trust store จริงไม่ถูกแก้ไข)
+cd /
+unset MODULATOR_STATE_DIR
 rm -rf "$DEMO_ROOT"
 ```
 
@@ -161,15 +165,16 @@ echo "gate exit=$?"
 
 ## 5. ตารางแก้ปัญหา (ห้ามแก้หลักฐานเดิมหรือข้ามการตรวจ)
 
-| อาการ / Reason | วิธีตรวจ | วิธีแก้ | จุดที่ต้องรันใหม่ |
+| อาการ / Reason (Exit) | วิธีตรวจ | วิธีแก้ | จุดที่ต้องรันใหม่ |
 |---|---|---|---|
-| **Dirty source** (`INPUT_CHANGED`) | `git status --porcelain=v1 --untracked-files=all` | commit หรือย้ายไฟล์ที่ยังไม่บันทึกออกจาก repo ก่อนรัน | `verify-runner` → `verify-evidence` → `acceptance-gate` |
-| **SHA เปลี่ยน** (`SHA_MISMATCH`) | เทียบ `--sha` กับ `git rev-parse HEAD` และ `manifest.source.commit_oid` | ใช้ `--sha` ที่ตรงกับ commit ที่ต้องการตรวจ หรือรัน runner ใหม่บน commit ใหม่ | `verify-runner` → `verify-evidence` → `acceptance-gate` |
-| **Controls ขาด/เพี้ยน** (`CONTROL_MISSING` / `CONTROL_DRIFT`) | ตรวจ `registry.json` และ SHA-256 ของไฟล์ใน `files` / `runner_files` (รวม `scripts/acceptance-gate.mjs`) | ให้เจ้าของรีวิวและติดตั้ง controls รุ่นที่ตรงกับ commit ปัจจุบัน | `verify-runner` → `verify-evidence` → `acceptance-gate` |
-| **Catalog / Guest setup** (`CATALOG_UNAVAILABLE` / `GUEST_SETUP`) | ตรวจสิทธิ์ directory chain (ต้องเป็น `0700`/`0755` ไม่ใช่ `0777` หรือ symlink) และ `zero catalog` | แก้สิทธิ์/โครงสร้าง catalog บน host ให้ตรง `reference.json` | `verify-runner` → `verify-evidence` |
-| **หลักฐานขาด/ผิด** (`EVIDENCE_INCOMPLETE` / `EVIDENCE_MISMATCH`) | ตรวจ `<evidence_root>/<run-id>/manifest.json` และ log ของขั้นตอนที่ตก | ห้ามแก้ไฟล์หลักฐานเดิม; เก็บรอบเสียไว้แล้วสั่งรันรอบใหม่ด้วย `<run-id>` ใหม่ | `verify-runner` → `verify-evidence` → `acceptance-gate` |
-| **`published` ปิด** (`EVALUATOR_UNAVAILABLE`) | ตรวจ `--profile` ที่ส่งเข้าคำสั่ง | ขอบเขต M2.3 ปิด `published` ตาม ADR 0001; ใช้ `blueprint` สำหรับ Local Pilot เท่านั้น | ไม่รันต่อใน M2; รอ M3 |
-| **Incomplete verification** (`INCOMPLETE_RUN` / live hook warning) | ตรวจ timeout, process ที่ค้าง, หรือคำเตือนจาก live session | แก้สาเหตุที่ทำให้งานค้าง/หมดเวลา หรือให้ผู้รีวิวตรวจและปิดคำเตือนพร้อมหลักฐาน | `verify-runner` รอบใหม่ |
+| **ไฟล์ค้างก่อนเริ่ม / Dirty source** (`DIRTY_SOURCE`, exit `2`) | `git status --porcelain=v1 --untracked-files=all` | commit หรือย้ายไฟล์ที่ยังไม่บันทึกออกจาก repo ก่อนเริ่มรัน | `verify-runner` → `verify-evidence` → `acceptance-gate` |
+| **ไฟล์หรือ HEAD เปลี่ยนระหว่างรัน** (`INPUT_CHANGED`, exit `1`) | ตรวจ `git status` และ `git rev-parse HEAD` เทียบก่อน/หลังรัน | ห้ามแก้ไฟล์หรือเปลี่ยน commit ระหว่างรัน runner; ตรวจสถานะให้สะอาดแล้วรันใหม่ | `verify-runner` → `verify-evidence` → `acceptance-gate` |
+| **SHA เปลี่ยน** (`SHA_MISMATCH`, exit `1`) | เทียบ `--sha` กับ `git rev-parse HEAD` และ `manifest.source.commit_oid` | ใช้ `--sha` ที่ตรงกับ commit ที่ต้องการตรวจ หรือรัน runner ใหม่บน commit ใหม่ | `verify-runner` → `verify-evidence` → `acceptance-gate` |
+| **Controls ขาด/เพี้ยน** (`CONTROL_MISSING` / `CONTROL_DRIFT`, exit `2`) | ตรวจ `registry.json` และ SHA-256 ของไฟล์ใน `files` / `runner_files` (รวม `scripts/acceptance-gate.mjs`) | ให้เจ้าของรีวิวและติดตั้ง controls รุ่นที่ตรงกับ commit ปัจจุบัน | `verify-runner` → `verify-evidence` → `acceptance-gate` |
+| **Catalog / Guest setup** (`CATALOG_UNAVAILABLE` / `GUEST_SETUP`, exit `2`) | ตรวจสิทธิ์ directory chain (ต้องเป็น `0700`/`0755` ไม่ใช่ `0777` หรือ symlink) และ `zero catalog` | แก้สิทธิ์/โครงสร้าง catalog บน host ให้ตรง `reference.json` | `verify-runner` → `verify-evidence` |
+| **หลักฐานขาด/ผิด** (`EVIDENCE_INCOMPLETE` exit `2` / `EVIDENCE_MISMATCH` exit `1`) | ตรวจ `<evidence_root>/<run-id>/manifest.json` และ log ของขั้นตอนที่ตก | ห้ามแก้ไฟล์หลักฐานเดิม; เก็บรอบเสียไว้แล้วสั่งรันรอบใหม่ด้วย `<run-id>` ใหม่ | `verify-runner` → `verify-evidence` → `acceptance-gate` |
+| **`published` ปิด** (`EVALUATOR_UNAVAILABLE`, exit `2`) | ตรวจ `--profile` ที่ส่งเข้าคำสั่ง | ขอบเขต M2.3 ปิด `published` ตาม ADR 0001; ใช้ `blueprint` สำหรับ Local Pilot เท่านั้น | ไม่รันต่อใน M2; รอ M3 |
+| **Incomplete verification** (`INCOMPLETE_RUN` exit `2` / live hook warning) | ตรวจ timeout, process ที่ค้าง, หรือคำเตือนจาก live session | แก้สาเหตุที่ทำให้งานค้าง/หมดเวลา หรือให้ผู้รีวิวตรวจและปิดคำเตือนพร้อมหลักฐาน | `verify-runner` รอบใหม่ |
 
 ---
 
