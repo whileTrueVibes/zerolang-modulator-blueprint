@@ -174,3 +174,6 @@ node scripts/verify-runner.mjs --repo /absolute/path/to/published-project \
 Do not use the current baseline SHA to certify uncommitted runner additions.
 Do not repair the existing receipt by editing sealed files, and do not alter
 trust or catalog discovery merely to turn a failed check green.
+
+For M2.3 acceptance gate usage, self-pinning of `scripts/acceptance-gate.mjs`,
+and the Thai Local Pilot runbook, see [verification-runner.md](verification-runner.md).
