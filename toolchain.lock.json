@@ -1,0 +1,24 @@
+{
+  "status": "candidate",
+  "approved_baseline": null,
+  "blueprint_base": "e28e55e6edb7a918720cd2e46d9ad35801ccd24a",
+  "platform": "Linux",
+  "architecture": "x86_64",
+  "tested_os": "Ubuntu 24.04.5 LTS (WSL2)",
+  "node": "24.24.0",
+  "npm": "11.21.3",
+  "zero": "0.20.0",
+  "codex": "0.180.0",
+  "modulator": {
+    "repository": "https://github.com/PathGuided/modulator",
+    "commit": "6fdb8374c8d51c18499983fbb078663256352339"
+  },
+  "sha256": {
+    "node": "33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f",
+    "zero": "450d9b6507b375f6c9e42a86999f3f8f5e41b4aaacdd6bc1a80cc3936cfaf411",
+    "guest-exec": "f5daf4c5fd8215c902c3ae9fb995ced8367c9dead193fe0c87a4440bd781b86c",
+    "scripts/zero-gate.mjs": "d0df3f45124d8aaa1e75a928bacdad938ea937b83c4b9bafe468d5e404b3d95b",
+    ".modulator/pack.json": "e869f38155ad5681098705ca3875961415d02b53cf3f5280d075a34186e410a1",
+    "scripts/lib/strict-json.mjs": "05a4a3b8ab5ad5b47d64eb4d227196a75474da05d851a3b340f0b6857c3b9537"
+  }
+}

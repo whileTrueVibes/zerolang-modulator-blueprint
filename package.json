@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "verify": "node scripts/zero-gate.mjs",
-    "test": "node scripts/zero-gate.mjs"
+    "verify": "node scripts/check-blueprint.mjs",
+    "test": "node scripts/check-blueprint.mjs"
   }
 }

@@ -29,11 +29,12 @@ zero new "$TARGET_DIR" "$@" >/dev/null
 TARGET_ABS="$(cd "$TARGET_DIR" && pwd)"
 
 echo "2/4 Installing Modulator v0.2.0 rule pack, atomic gate, and staging files ..."
-mkdir -p "$TARGET_ABS/.modulator" "$TARGET_ABS/scripts"
+mkdir -p "$TARGET_ABS/.modulator" "$TARGET_ABS/scripts/lib"
+cp "$BLUEPRINT_DIR/scripts/lib/strict-json.mjs" "$TARGET_ABS/scripts/lib/strict-json.mjs"
 cp "$BLUEPRINT_DIR/scripts/zero-gate.mjs" "$TARGET_ABS/scripts/zero-gate.mjs"
 chmod +x "$TARGET_ABS/scripts/zero-gate.mjs"
 cp "$BLUEPRINT_DIR/.modulator/pack.json" "$TARGET_ABS/.modulator/pack.json"
-cp "$BLUEPRINT_DIR/package.json" "$TARGET_ABS/package.json"
+cp "$BLUEPRINT_DIR/templates/project/package.json" "$TARGET_ABS/package.json"
 cp "$BLUEPRINT_DIR/AGENTS.md" "$TARGET_ABS/AGENTS.md"
 
 cat << 'EOF' > "$TARGET_ABS/leaf.hex"
