@@ -68,9 +68,11 @@ not a ready-to-trust reference; all digests must come from reviewed material.
 | catalog | `{id, root, home_relative, files}`; reviewed host installation manifest |
 
 `mode` is `100644` or `100755`; file hashes are lowercase SHA-256 of exact bytes.
-Lists must include the gate, pack, package.json, all scripts, regression fixtures
-and tests, toolchain lock, any npm config/lockfile/dependency inputs. Blueprint
-also requires the stock bootstrap and all four double-length fixture files.
+Lists must include the gate, pack, package.json, `templates/project/package.json`,
+all scripts, regression fixtures and tests, toolchain lock, any npm
+config/lockfile/dependency inputs. Blueprint also requires the stock bootstrap
+and all four double-length fixture files, and compares the bootstrapped demo's
+`package.json` against `templates/project/package.json`.
 `runner_files` includes `scripts/verify-runner.mjs` and every `scripts/lib/` file
 from the verifier checkout actually executing. New executable surfaces must
 receive review and a new reference; no lock is updated by the runner.
@@ -139,8 +141,16 @@ node --test --test-isolation=none --test-reporter=tap \
   regression/public-results.test.mjs regression/runner.test.mjs \
   > /tmp/m2-1-host-evidence/regression.tap 2>&1
 # Inspect the exit status immediately; do not pipe the test process.
-node scripts/zero-gate.mjs > /tmp/m2-1-host-evidence/gate.log 2>&1
+npm test > /tmp/m2-1-host-evidence/blueprint-check.log 2>&1
 ```
+
+In the Blueprint repository checkout, `npm test` and `npm run verify` run
+`node scripts/check-blueprint.mjs` (rebuilding from source in an isolated `HOME`,
+comparing committed artifacts except `seal.mac`, and running
+`scripts/zero-gate.mjs` on the rebuilt project). Running
+`node scripts/zero-gate.mjs` directly against the repository checkout remains
+bound to the original publishing host key and fails with `envelope-mismatch` or
+`key-missing` on other machines.
 
 Live runner verification requires a maintainer-reviewed, clean commit containing
 this implementation and an external reference for that exact control set. This

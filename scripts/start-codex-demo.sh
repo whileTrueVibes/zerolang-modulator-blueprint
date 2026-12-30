@@ -24,7 +24,7 @@ for file in scripts/zero-gate.mjs .modulator/pack.json; do
   sum=$(jq -er --arg file "$file" '.sha256[$file]' "$lock")
   printf '%s  %s\n' "$sum" "$file" | sha256sum -c -
 done
-cmp package.json "$root/package.json"
+cmp package.json "$root/templates/project/package.json"
 modulator rule validate .modulator/pack.json --repo . --adapter codex
 resolution=$(modulator explain --adapter codex)
 printf '%s\n' "$resolution"

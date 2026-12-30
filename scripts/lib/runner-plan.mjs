@@ -15,7 +15,10 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
   if (request.profile === 'blueprint') {
     regression(await step('regression','node',['--test','--test-isolation=none','--test-reporter=tap','regression/public-results.test.mjs'], snapshot),ref.policy.regression_names);
     await command('bootstrap','bash',[join(snapshot,'scripts/init-zerolang-modulator.sh'),project],work);
-    for (const path of ['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json']) if (digest(readFileSync(join(project,path))) !== ref.files.find(e => e.path === path)?.sha256) fail('CONTROL_DRIFT');
+    for (const [dest, src] of [['scripts/zero-gate.mjs','scripts/zero-gate.mjs'],['scripts/lib/strict-json.mjs','scripts/lib/strict-json.mjs'],['.modulator/pack.json','.modulator/pack.json'],['package.json','templates/project/package.json']]) {
+      const expectedHash = ref.files.find(e => e.path === src)?.sha256;
+      if (!expectedHash || digest(readFileSync(join(project,dest))) !== expectedHash) fail('CONTROL_DRIFT');
+    }
     for (const adapter of ['agy','codex']) await command('validate-'+adapter,'modulator',['rule','validate',join(project,'.modulator/pack.json'),'--repo',project,'--adapter',adapter]);
     negative(await step('placeholder','npm',['test'],project),'placeholder');
     for (const path of ['leaf.hex','spec-intent.md','tests.json']) copyFileSync(join(snapshot,'regression/fixtures/double-length',path),join(project,path));

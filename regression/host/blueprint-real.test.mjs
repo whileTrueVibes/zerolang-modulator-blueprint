@@ -91,6 +91,7 @@ test('M2 Host real blueprint end-to-end via production environment(), execute(),
       for (const rel of [
         'AGENTS.md',
         'package.json',
+        'templates/project/package.json',
         'toolchain.lock.json',
         '.modulator/pack.json',
         'scripts/init-zerolang-modulator.sh',

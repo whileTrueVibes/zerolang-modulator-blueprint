@@ -96,10 +96,13 @@ npm test
 npm run verify
 ```
 
-Note: `npm test` and `npm run verify` on the repository checkout itself may still
-exit 1 with `envelope-mismatch` because sealed artifacts in the repository are
-never republished during verification; report actual exit codes and output as
-observed.
+Note: `npm test` and `npm run verify` on the repository checkout run
+`scripts/check-blueprint.mjs`, which rebuilds from source in a temporary `HOME`,
+verifies that committed artifacts match (except `seal.mac` in `receipt.json`),
+and runs `scripts/zero-gate.mjs` on the rebuilt copy, exiting 0 on any machine
+with the locked `zero` version. Running `node scripts/zero-gate.mjs` directly on
+the repository checkout still fails with `envelope-mismatch` or `key-missing` on
+machines without the original publishing key.
 
 ## Gate before M2.2
 

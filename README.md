@@ -78,7 +78,7 @@ zero write --project . --range leaf_main --leaf-file leaf.hex && npm test
 
 ## Verification
 
-`npm test` and `npm run verify` both run [zero-gate.mjs](scripts/zero-gate.mjs). The gate stops at the first failure.
+In a generated project (using [templates/project/package.json](templates/project/package.json)), `npm test` and `npm run verify` run [zero-gate.mjs](scripts/zero-gate.mjs) directly. In this blueprint repository checkout itself, `npm test` and `npm run verify` run [check-blueprint.mjs](scripts/check-blueprint.mjs), which rebuilds from source in a temporary `HOME`, checks that committed artifacts are reproducible (excluding only `seal.mac` in `receipt.json`), and then runs [zero-gate.mjs](scripts/zero-gate.mjs) on the rebuilt copy. The gate stops at the first failure.
 
 | Check | Pass condition |
 | --- | --- |
@@ -98,6 +98,7 @@ On success, look for `"ok":true` and `"receipt":"verified"` in the JSON output. 
 | Cannot find `zero` | Check `command -v zero` in the agent's shell. For the gate, set `ZERO_BIN` to the absolute CLI path. |
 | `revision-exists` on first write | Check whether your leaf still contains the original four bytes. Implement the intended behavior before publishing. |
 | `receipt-untrusted` | Inspect the Git diff, recover the published artifacts from a known good revision and reapply your edits through the staging files. |
+| `envelope-mismatch` / `key-missing` | Receipts are signed with the publishing machine's local key and only verify on that machine. Never copy or share `~/.zerolang/key` across machines. In the blueprint repository, use `npm test` (which checks reproducibility via `scripts/check-blueprint.mjs`); in a generated project, publish locally with `zero write`. |
 | Unpublished edits | Publish the updated leaf with `zero write`, then rerun `npm test`. |
 
 ## Benchmark

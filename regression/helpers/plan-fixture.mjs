@@ -10,14 +10,27 @@ export function fixture(profile='blueprint', overrides={}) {
   const put=(base,path,data)=> { mkdirSync(dirname(join(base,path)),{recursive:true}); writeFileSync(join(base,path),data); };
   const base=new URL('../fixtures/double-length/',import.meta.url);
   const expected=JSON.parse(readFileSync(new URL('tests.json',base))).cases;
-  const files=['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
-  for(const e of files) put(snapshot,e.path,'reviewed');
+  const contents={
+    'scripts/zero-gate.mjs':'reviewed',
+    'scripts/lib/strict-json.mjs':'reviewed',
+    '.modulator/pack.json':'reviewed',
+    'package.json':'reviewed-root-package',
+    'templates/project/package.json':'reviewed-project-template-package',
+  };
+  const files=Object.entries(contents).map(([path,data])=>({path,sha256:digest(data)}));
+  for(const [path,data] of Object.entries(contents)) put(snapshot,path,data);
   for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(snapshot,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,base)));
   const materialize=where=> { for(const [path,data] of Object.entries({'app':'fixture','current.json':JSON.stringify({digest:receipt.revision}),'project.json':'{}','intent.md':'fixture','tests/public.json':JSON.stringify({cases:expected}),'revisions/example':'fixture'})) put(where,path,data); };
   if(profile==='published') materialize(snapshot);
   const step=async(id,tool,argv,cwd,mode)=> {
     calls.push({id,tool,argv,cwd,mode});
-    if(id==='bootstrap') { materialize(project); for(const e of files) put(project,e.path,'reviewed'); }
+    if(id==='bootstrap') {
+      materialize(project);
+      put(project,'scripts/zero-gate.mjs',contents['scripts/zero-gate.mjs']);
+      put(project,'scripts/lib/strict-json.mjs',contents['scripts/lib/strict-json.mjs']);
+      put(project,'.modulator/pack.json',contents['.modulator/pack.json']);
+      put(project,'package.json',contents['templates/project/package.json']);
+    }
     if(id in overrides) return typeof overrides[id]==='function' ? overrides[id]({project,calls}) : overrides[id];
     if(id==='regression') return {...output({}),stdout:'ok 1 - baseline\n'};
     if(id==='placeholder' || id==='stale') return {exit_code:1,stderr:id==='stale'?'Unpublished edits':'unedited starter placeholder'};

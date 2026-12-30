@@ -74,14 +74,27 @@ for(const profile of ['blueprint','published']) test(`T01 ${profile} complete fi
   const work=temp(), source=join(work,'snapshot'), project=join(work,'project'), calls=[];
   mkdirSync(source); mkdirSync(join(source,'scripts'));
   const put=(base,path,bytes)=> { const parts=path.split('/'); parts.pop(); mkdirSync(join(base,...parts),{recursive:true}); writeFileSync(join(base,path),bytes); };
-  const files=['scripts/zero-gate.mjs','scripts/lib/strict-json.mjs','.modulator/pack.json','package.json'].map(path=>({path,sha256:digest('reviewed')}));
-  for(const e of files) put(source,e.path,'reviewed');
+  const contents={
+    'scripts/zero-gate.mjs':'reviewed',
+    'scripts/lib/strict-json.mjs':'reviewed',
+    '.modulator/pack.json':'reviewed',
+    'package.json':'reviewed-root-package',
+    'templates/project/package.json':'reviewed-project-template-package',
+  };
+  const files=Object.entries(contents).map(([path,bytes])=>({path,sha256:digest(bytes)}));
+  for(const [path,bytes] of Object.entries(contents)) put(source,path,bytes);
   for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(source,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,fixture)));
   const materialize=base=> { put(base,'app','fixture only'); put(base,'current.json',JSON.stringify({digest:'sha256:'+'a'.repeat(64)})); put(base,'project.json','{}'); put(base,'intent.md','fixture'); put(base,'tests/public.json',publicBytes); put(base,'revisions/example','fixture'); };
   if(profile==='published') materialize(source);
   const fakeStep=async(id,tool,argv,cwd,mode)=> {
     calls.push({id,tool,argv,cwd,mode});
-    if(id==='bootstrap') { materialize(project); for(const e of files) put(project,e.path,'reviewed'); }
+    if(id==='bootstrap') {
+      materialize(project);
+      put(project,'scripts/zero-gate.mjs',contents['scripts/zero-gate.mjs']);
+      put(project,'scripts/lib/strict-json.mjs',contents['scripts/lib/strict-json.mjs']);
+      put(project,'.modulator/pack.json',contents['.modulator/pack.json']);
+      put(project,'package.json',contents['templates/project/package.json']);
+    }
     if(id==='regression') return {...step({}),stdout:'ok 1 - baseline\n'};
     if(id==='placeholder') return {exit_code:1,stderr:'unedited starter placeholder'};
     if(id==='stale') return {exit_code:1,stderr:'Unpublished edits'};
@@ -98,5 +111,58 @@ for(const profile of ['blueprint','published']) test(`T01 ${profile} complete fi
   assert.ok(calls.some(c=>c.tool==='npm' && c.argv.join(' ')==='test'));
   assert.equal(calls.some(c=>c.id==='publish'),profile==='blueprint');
   assert.equal(result.demo_commit_oid,profile==='blueprint'?'b'.repeat(40):null);
+});
+for(const kind of ['matches-root-instead-of-template','mutated-bytes','missing-template-in-controls']) test(`M2.1.3 blueprint demo package.json template check (${kind})`,async()=> {
+  const work=temp(), source=join(work,'snapshot'), project=join(work,'project');
+  mkdirSync(source); mkdirSync(join(source,'scripts'));
+  const put=(base,path,bytes)=> { const parts=path.split('/'); parts.pop(); mkdirSync(join(base,...parts),{recursive:true}); writeFileSync(join(base,path),bytes); };
+  const rootBytes='{"name":"root-repo-pkg","scripts":{"test":"node scripts/check-blueprint.mjs"}}\n';
+  const templateBytes='{"name":"project-template-pkg","scripts":{"test":"node scripts/zero-gate.mjs"}}\n';
+  assert.notEqual(digest(rootBytes),digest(templateBytes),'root and template fixture bytes must differ');
+  const contents={
+    'scripts/zero-gate.mjs':'reviewed',
+    'scripts/lib/strict-json.mjs':'reviewed',
+    '.modulator/pack.json':'reviewed',
+    'package.json':rootBytes,
+    'templates/project/package.json':templateBytes,
+  };
+  const files=Object.entries(contents)
+    .filter(([path])=>!(kind==='missing-template-in-controls' && path==='templates/project/package.json'))
+    .map(([path,bytes])=>({path,sha256:digest(bytes)}));
+  for(const [path,bytes] of Object.entries(contents)) put(source,path,bytes);
+  for(const path of ['leaf.hex','stale.hex','spec-intent.md','tests.json']) put(source,'regression/fixtures/double-length/'+path,readFileSync(new URL(path,fixture)));
+  const fakeStep=async(id)=> {
+    if(id==='regression') return {...step({}),stdout:'ok 1 - baseline\n'};
+    if(id==='bootstrap') {
+      put(project,'scripts/zero-gate.mjs',contents['scripts/zero-gate.mjs']);
+      put(project,'scripts/lib/strict-json.mjs',contents['scripts/lib/strict-json.mjs']);
+      put(project,'.modulator/pack.json',contents['.modulator/pack.json']);
+      const demoPkg=kind==='mutated-bytes'?'{"name":"drifted"}\n':rootBytes;
+      put(project,'package.json',demoPkg);
+      return step({ok:true});
+    }
+    assert.fail(`unexpected step after bootstrap drift: ${id}`);
+  };
+  await assert.rejects(plan({request:{profile:'blueprint'},ref:{files,policy:{...policy,regression_names:['baseline']}},snapshot:source,work,step:fakeStep}),e=>e.reason==='CONTROL_DRIFT' && e.exit===2);
+});
+test('M2.1.3 compareControls pins templates/project/package.json automatically',()=> {
+  const base=[
+    'scripts/zero-gate.mjs',
+    '.modulator/pack.json',
+    'package.json',
+    'templates/project/package.json',
+    'scripts/init-zerolang-modulator.sh',
+    'regression/public-results.test.mjs',
+    'regression/fixtures/double-length/leaf.hex',
+    'regression/fixtures/double-length/stale.hex',
+    'regression/fixtures/double-length/spec-intent.md',
+    'regression/fixtures/double-length/tests.json',
+  ].map(path=>({path,mode:'100644',sha256:digest(path)}));
+  compareControls({files:base},structuredClone(base),'blueprint');
+  const withoutTemplate=base.filter(e=>e.path!=='templates/project/package.json');
+  rejects(()=>compareControls({files:withoutTemplate},structuredClone(base),'blueprint'),'CONTROL_DRIFT',2);
+  const drifted=structuredClone(base);
+  drifted.find(e=>e.path==='templates/project/package.json').sha256=digest('tampered');
+  rejects(()=>compareControls({files:base},drifted,'blueprint'),'CONTROL_DRIFT',2);
 });
 test('T06 published missing tracked receipt is blocked (plan double)',async()=> { const work=temp(),source=join(work,'snapshot'); mkdirSync(source); await assert.rejects(plan({request:{profile:'published'},ref:{policy},snapshot:source,work,step:()=>assert.fail('must not execute')}),e=>e.reason==='UNSUPPORTED_INPUT'); });

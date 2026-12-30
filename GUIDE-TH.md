@@ -132,6 +132,9 @@ MODULATOR_ROLE=build modulator explain --adapter agy
 | `scripts/zero-gate.mjs` | **ห้าม Agent แก้** | สคริปต์ตรวจความถูกต้องครบ 6 เงื่อนไขในคำสั่งเดียว |
 | `app`, `intent.md`, `tests/public.json`, `project.json`, `current.json`, `revisions/` | **ผนึกด้วย Receipt (ห้ามแก้ตรง ๆ)** | ไฟล์ที่จัดการโดยคำสั่ง `zero write` / `zero edit` เท่านั้น |
 
+> [!NOTE]
+> ใน repo ต้นแบบนี้ `npm test` และ `npm run verify` จะรัน [check-blueprint.mjs](scripts/check-blueprint.mjs) เพื่อสร้างโปรเจกต์ใหม่จาก source ใน `HOME` ชั่วคราวและตรวจว่าไฟล์ที่ commit สร้างซ้ำได้ตรงกันแล้วจึงรัน Gate ส่วนในโปรเจกต์ที่สร้างขึ้นใหม่ (ใช้ `templates/project/package.json`) คำสั่ง `npm test` และ `npm run verify` จะรัน [zero-gate.mjs](scripts/zero-gate.mjs) โดยตรง
+
 ---
 
 ## 5. ขั้นตอนการทำงานจริงรายวัน (Daily Production Workflow)
