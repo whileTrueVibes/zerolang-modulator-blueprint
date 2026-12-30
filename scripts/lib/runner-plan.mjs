@@ -6,9 +6,10 @@ import {
   digest, json, receiptIdentity, gateModes, checkGateReceipt,
 } from './runner-core.mjs';
 
-export async function plan({ request, ref, snapshot, work, step, evaluateReceipt }) {
+export async function plan({ request, ref, snapshot, work, step, evaluateReceipt, save }) {
   checkpoint();
   const project = join(work, 'project');
+  const demo_bootstrap_hashes = {};
   const zero = (id, args, cwd = project, mode = 'full') => step(id, 'zero', args, cwd, mode);
   const directGate = (id, cwd = project, mode = 'full') => step(id, 'node', [join(snapshot, 'scripts/zero-gate.mjs'), cwd], cwd, mode);
   const command = async (id, tool, args, cwd = project) => { const r = await step(id,tool,args,cwd); completed(r); if (r.exit_code !== 0) fail('PROCESS_FAILED',1); return r; };
@@ -17,7 +18,10 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
     await command('bootstrap','bash',[join(snapshot,'scripts/init-zerolang-modulator.sh'),project],work);
     for (const [dest, src] of [['scripts/zero-gate.mjs','scripts/zero-gate.mjs'],['scripts/lib/strict-json.mjs','scripts/lib/strict-json.mjs'],['.modulator/pack.json','.modulator/pack.json'],['package.json','templates/project/package.json']]) {
       const expectedHash = ref.files.find(e => e.path === src)?.sha256;
-      if (!expectedHash || digest(readFileSync(join(project,dest))) !== expectedHash) fail('CONTROL_DRIFT');
+      if (!expectedHash) fail('CONTROL_DRIFT');
+      const actualHash = digest(readFileSync(join(project,dest)));
+      if (actualHash !== expectedHash) fail('CONTROL_DRIFT');
+      demo_bootstrap_hashes[dest] = actualHash;
     }
     for (const adapter of ['agy','codex']) await command('validate-'+adapter,'modulator',['rule','validate',join(project,'.modulator/pack.json'),'--repo',project,'--adapter',adapter]);
     negative(await step('placeholder','npm',['test'],project),'placeholder');
@@ -30,7 +34,9 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
     if (typeof evaluateReceipt !== 'function') fail('EVALUATOR_UNAVAILABLE');
     cpSync(snapshot,project,{recursive:true,errorOnExist:true,force:false,filter:()=>{checkpoint();return true;}});
   }
-  const current = json(readFileSync(join(project,'current.json'),'utf8'));
+  const currentBeforeBytes = readFileSync(join(project,'current.json'));
+  save?.('demo/current-before.json', currentBeforeBytes);
+  const current = json(currentBeforeBytes);
   const receiptStep = request.profile === 'published'
     ? await evaluateReceipt(project)
     : await zero('receipt',['receipt','--project',project]);
@@ -42,7 +48,9 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
   const compact = await directGate('gate-compact',project,'compact');
   const test = await zero('public-cases',['test','--project',project]);
   completed(npm); completed(full); completed(compact);
-  cases(test,ref.policy.cases,readFileSync(join(project,'tests/public.json'),'utf8'));
+  const publicBytes = readFileSync(join(project,'tests/public.json'));
+  save?.('demo/public.json', publicBytes);
+  cases(test,ref.policy.cases,publicBytes);
   completed(npm);
   if (compact.exit_code !== 0 && /Unpublished edits/.test(full.stderr + npm.stderr)) fail('TEST_FAILED',1);
   gateModes(full, compact, ref.policy, project, receipt);
@@ -65,6 +73,13 @@ export async function plan({ request, ref, snapshot, work, step, evaluateReceipt
     checkGateReceipt(gate(await directGate('gate-after-commit'),ref.policy,project), receipt);
   }
   const demo = request.profile === 'blueprint' ? (await command('demo-sha','git',['rev-parse','HEAD'])).stdout.trim() : null;
-  if (json(readFileSync(join(project,'current.json'),'utf8')).digest !== receipt.revision) fail('RECEIPT_INVALID',1);
-  return { audit_available, ...receipt, demo_commit_oid:demo };
+  const currentAfterBytes = readFileSync(join(project,'current.json'));
+  save?.('demo/current-after.json', currentAfterBytes);
+  if (json(currentAfterBytes).digest !== receipt.revision) fail('RECEIPT_INVALID',1);
+  return {
+    audit_available,
+    ...receipt,
+    demo_commit_oid: demo,
+    ...(request.profile === 'blueprint' ? { demo_project_path: project, demo_bootstrap_hashes } : {}),
+  };
 }

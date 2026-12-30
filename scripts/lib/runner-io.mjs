@@ -25,22 +25,30 @@ export function launchIdentity(request) {
 }
 export function identity(request, initial = true) {
   const reason = initial ? 'SHA_MISMATCH' : 'INPUT_CHANGED';
-  if (realpathSync(request.repo) !== request.repo || git(request.repo, ['rev-parse', '--show-toplevel']) !== request.repo) fail('INVALID_ARGUMENT', 64);
-  const format = git(request.repo, ['rev-parse', '--show-object-format']);
-  if (request.sha.length !== (format === 'sha256' ? 64 : 40) || git(request.repo, ['cat-file', '-t', request.sha]) !== 'commit') fail('INVALID_ARGUMENT', 64);
-  const head = git(request.repo, ['rev-parse', 'HEAD']);
-  if (head !== request.sha) fail(reason, 1);
-  const status = git(request.repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], true);
-  if (status.length) fail(initial ? 'DIRTY_SOURCE' : 'INPUT_CHANGED', initial ? 2 : 1);
-  // status honors assume-unchanged; compare actual tracked bytes and modes too.
-  const entries = tree(request.repo, request.sha);
-  for (const e of entries) {
-    checkpoint();
-    const path = join(request.repo, e.path); let s;
-    try { s = lstatSync(path); } catch { fail(initial ? 'UNSUPPORTED_INPUT' : 'INPUT_CHANGED', initial ? 2 : 1); }
-    if (!s.isFile() || ((s.mode & 0o111) ? '100755' : '100644') !== e.mode || digest(readFileSync(path)) !== e.sha256) fail(initial ? 'DIRTY_SOURCE' : 'INPUT_CHANGED', initial ? 2 : 1);
+  try {
+    if (realpathSync(request.repo) !== request.repo || git(request.repo, ['rev-parse', '--show-toplevel']) !== request.repo) fail('INVALID_ARGUMENT', 64);
+    const format = git(request.repo, ['rev-parse', '--show-object-format']);
+    if (request.sha.length !== (format === 'sha256' ? 64 : 40) || git(request.repo, ['cat-file', '-t', request.sha]) !== 'commit') fail('INVALID_ARGUMENT', 64);
+    const head = git(request.repo, ['rev-parse', 'HEAD']);
+    if (head !== request.sha) fail(reason, 1);
+    const status = git(request.repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], true);
+    if (status.length) fail(initial ? 'DIRTY_SOURCE' : 'INPUT_CHANGED', initial ? 2 : 1);
+    // status honors assume-unchanged; compare actual tracked bytes and modes too.
+    const entries = tree(request.repo, request.sha);
+    for (const e of entries) {
+      checkpoint();
+      const path = join(request.repo, e.path); let s;
+      try { s = lstatSync(path); } catch { fail(initial ? 'UNSUPPORTED_INPUT' : 'INPUT_CHANGED', initial ? 2 : 1); }
+      if (!s.isFile() || ((s.mode & 0o111) ? '100755' : '100644') !== e.mode || digest(readFileSync(path)) !== e.sha256) fail(initial ? 'DIRTY_SOURCE' : 'INPUT_CHANGED', initial ? 2 : 1);
+    }
+    return { commit_oid: head, tree_oid: git(request.repo, ['rev-parse', request.sha + '^{tree}']), entries, input_digest: manifestDigest(entries) };
+  } catch (error) {
+    if (!initial) {
+      if (error?.reason === 'INCOMPLETE_RUN') throw error;
+      fail('INPUT_CHANGED', 1);
+    }
+    throw error;
   }
-  return { commit_oid: head, tree_oid: git(request.repo, ['rev-parse', request.sha + '^{tree}']), entries, input_digest: manifestDigest(entries) };
 }
 // One binary-safe cat-file process per tree/snapshot, rather than per blob.
 // Bound the batch to 64 MiB; over-limit repositories fail closed.
