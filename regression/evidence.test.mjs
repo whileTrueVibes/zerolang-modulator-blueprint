@@ -7,6 +7,7 @@ import {
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createEvidenceVerifier, verifyEvidence } from '../scripts/lib/evidence-verify.mjs';
+import { readRegularFileBounded, EVIDENCE_LIMITS } from '../scripts/lib/evidence-io.mjs';
 import { digest } from '../scripts/lib/runner-core.mjs';
 import { inventory } from '../scripts/lib/runner-io.mjs';
 import {
@@ -667,4 +668,398 @@ test('non-execution and read-only guarantee: canary scripts never run and repo +
   assert.equal(existsSync(ctx.canaryMarker), false, 'must never execute any script from candidate repo');
   assert.deepEqual(snapshotAll(ctx.repoDir), repoBefore, 'repo directory (including .git) must not be modified');
   assert.deepEqual(snapshotAll(ctx.bundle.runDir), runBefore, 'run directory must not be modified');
+});
+
+// ============================================================================
+// Phase 4: Comprehensive Re-Hashed Forgery Suite (§4.2)
+// Every test below mutates files/logs/manifest AND recomputes size_bytes + sha256
+// so Stage 7 hash checks pass and Stage 6e/8/9 independent checks must catch it.
+// ============================================================================
+test('Phase 4 forged verdict (re-hashed): regression missing case and regression with # SKIP return EVIDENCE_MISMATCH (1)', t => {
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ readRaw, writeRaw }) => {
+    const lines = readRaw('steps/regression/stdout.log').split('\n').filter(l => !l.includes('synthetic case 36'));
+    writeRaw('steps/regression/stdout.log', lines.join('\n'));
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ readRaw, writeRaw }) => {
+    const text = readRaw('steps/regression/stdout.log').replace('ok 1 - synthetic case 01', 'ok 1 - synthetic case 01 # SKIP');
+    writeRaw('steps/regression/stdout.log', text);
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+test('Phase 4 forged verdict (re-hashed): negative controls placeholder and stale return EVIDENCE_MISMATCH (1)', t => {
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ manifest }) => {
+    manifest.steps.find(s => s.id === 'placeholder').exit_code = 0;
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ writeRaw }) => {
+    writeRaw('steps/stale/stderr.log', '[zero-gate FAIL] unrelated failure message\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+test('Phase 4 forged verdict (re-hashed): public-cases ok=false, audit omitted/unsafe_bytes=1, version-zero target, version-npm, catalog-smoke', t => {
+  // public-cases thai ok=false
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ readJson, writeJson }) => {
+    const obj = readJson('steps/public-cases/stdout.log');
+    obj.cases.find(c => c.name === 'thai').ok = false;
+    writeJson('steps/public-cases/stdout.log', obj);
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // audit omitted when require_audit=true
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ readJson, writeJson }) => {
+    const obj = readJson('steps/audit/stdout.log');
+    delete obj.audit;
+    writeJson('steps/audit/stdout.log', obj);
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // audit unsafe_bytes=1
+  const ctx3 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx3.bundle.runDir, ({ readJson, writeJson }) => {
+    const obj = readJson('steps/audit/stdout.log');
+    obj.audit.unsafe_bytes = 1;
+    writeJson('steps/audit/stdout.log', obj);
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // version-zero darwin-arm64
+  const ctx4 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx4.bundle.runDir, ({ writeRaw }) => {
+    writeRaw('steps/version-zero/stdout.log', 'zero 0.20.0 (darwin-arm64)\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // version-npm wrong version
+  const ctx5 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx5.bundle.runDir, ({ writeRaw }) => {
+    writeRaw('steps/version-npm/stdout.log', '99.0.0\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx5.argv, ctx5.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // catalog-smoke total_scanned=0
+  const ctx6 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx6.bundle.runDir, ({ writeJson }) => {
+    writeJson('steps/catalog-smoke/stdout.log', { ok: true, total_scanned: 0, matched: 0, matches: [] });
+  });
+  assertCliShape(runVerifierInProcess(ctx6.argv, ctx6.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+test('Phase 4 forged demo files (re-hashed): demo/public.json, demo/current-before.json, demo/current-after.json return EVIDENCE_MISMATCH (1)', t => {
+  // T14 via demo/public.json: same 3 case names, altered thai expected stdout
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ readJson, writeJson }) => {
+    const pub = readJson('demo/public.json');
+    pub.cases.find(c => c.name === 'thai').stdout = '9\n';
+    writeJson('demo/public.json', pub);
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // demo/current-before.json digest mismatch
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ readJson, writeJson }) => {
+    const cur = readJson('demo/current-before.json');
+    cur.digest = 'sha256:' + 'f'.repeat(64);
+    writeJson('demo/current-before.json', cur);
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // demo/current-after.json digest mismatch
+  const ctx3 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx3.bundle.runDir, ({ readJson, writeJson }) => {
+    const cur = readJson('demo/current-after.json');
+    cur.digest = 'sha256:' + 'f'.repeat(64);
+    writeJson('demo/current-after.json', cur);
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+for (const checksField of [
+  'revision', 'receipt_digest', 'receipt_stdout_sha256', 'audit_available',
+  'demo_commit_oid', 'demo_project_path', 'demo_bootstrap_hashes',
+]) {
+  test(`Phase 4 forged checks.json (re-hashed) field ${checksField} returns EVIDENCE_MISMATCH (1)`, t => {
+    const ctx = createSyntheticEnvironment(t);
+    tamperAndRehash(ctx.bundle.runDir, ({ readJson, writeJson }) => {
+      const c = readJson('checks.json');
+      if (checksField === 'revision') c.revision = 'sha256:' + 'f'.repeat(64);
+      else if (checksField === 'receipt_digest') c.receipt_digest = 'sha256:' + 'f'.repeat(64);
+      else if (checksField === 'receipt_stdout_sha256') c.receipt_stdout_sha256 = 'f'.repeat(64);
+      else if (checksField === 'audit_available') c.audit_available = false;
+      else if (checksField === 'demo_commit_oid') c.demo_commit_oid = 'f'.repeat(40);
+      else if (checksField === 'demo_project_path') c.demo_project_path = '/tmp/zero-runner-forged/project';
+      else if (checksField === 'demo_bootstrap_hashes') c.demo_bootstrap_hashes['package.json'] = 'f'.repeat(64);
+      writeJson('checks.json', c);
+    });
+    assertCliShape(runVerifierInProcess(ctx.argv, ctx.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+  });
+}
+
+test('Phase 4 forged non-passing checks.json contradictions and passing run stop-point downgrade', t => {
+  // checks_failure result contradicts manifest.result
+  const ctx1 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx1.evidenceRoot, runId: ctx1.runId, sha: ctx1.sha, treeOid: ctx1.treeOid,
+    commitEntries: ctx1.commitEntries, inputDigest: ctx1.inputDigest, reference: ctx1.reference, controlsDigest: ctx1.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'INPUT_CHANGED', exit_code: 1 },
+    stepCount: 0, includeInputs: false, includeEnv: false, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+  });
+  tamperAndRehash(ctx1.bundle.runDir, ({ writeJson }) => {
+    writeJson('checks.json', { result: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 } });
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // checks_details in non-passing run with < 24 steps
+  const ctx2 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx2.evidenceRoot, runId: ctx2.runId, sha: ctx2.sha, treeOid: ctx2.treeOid,
+    commitEntries: ctx2.commitEntries, inputDigest: ctx2.inputDigest, reference: ctx2.reference, controlsDigest: ctx2.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+    stepCount: 4, includeInputs: true, includeEnv: true, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'details',
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // non-passing clean_after vs head_after contradiction
+  const ctx3 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx3.evidenceRoot, runId: ctx3.runId, sha: ctx3.sha, treeOid: ctx3.treeOid,
+    commitEntries: ctx3.commitEntries, inputDigest: ctx3.inputDigest, reference: ctx3.reference, controlsDigest: ctx3.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'INPUT_CHANGED', exit_code: 1 },
+    sourceOverride: { clean_after: false, head_after: ctx3.sha },
+    stepCount: 0, includeInputs: false, includeEnv: false, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // passing run downgraded to stop-point A/B/C shape (re-hashed) -> EVIDENCE_INCOMPLETE (2), NEVER exit 0
+  const ctx4 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx4.bundle.runDir, ({ writeJson }) => {
+    writeJson('checks.json', { result: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 } });
+  });
+  const res4 = runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence);
+  assertCliShape(res4.cli, 'BLOCKED', 'EVIDENCE_INCOMPLETE', 2);
+});
+
+test('Phase 4 forged Gate, Receipt, Audit, Validate, Leaf, and Inputs logs (re-hashed) return EVIDENCE_MISMATCH (1)', t => {
+  // gate-full revision tampered
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ readJson, writeRaw }) => {
+    const g = readJson('steps/gate-full/stdout.log');
+    g.revision = 'sha256:' + 'f'.repeat(64);
+    writeRaw('steps/gate-full/stdout.log', JSON.stringify(g) + '\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // gate-compact project mismatch
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ readJson, writeRaw }) => {
+    const g = readJson('steps/gate-compact/stdout.log');
+    g.project = '/tmp/zero-runner-other/project';
+    writeRaw('steps/gate-compact/stdout.log', JSON.stringify(g) + '\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // npm-test receipt_digest mismatch
+  const ctx3 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx3.bundle.runDir, ({ readRaw, writeRaw }) => {
+    const lines = readRaw('steps/npm-test/stdout.log').trimEnd().split('\n');
+    const g = JSON.parse(lines.at(-1));
+    g.receipt_digest = 'sha256:' + 'f'.repeat(64);
+    lines[lines.length - 1] = JSON.stringify(g);
+    writeRaw('steps/npm-test/stdout.log', lines.join('\n') + '\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // gate-after-commit revision mismatch
+  const ctx4 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx4.bundle.runDir, ({ readJson, writeRaw }) => {
+    const g = readJson('steps/gate-after-commit/stdout.log');
+    g.revision = 'sha256:' + 'f'.repeat(64);
+    writeRaw('steps/gate-after-commit/stdout.log', JSON.stringify(g) + '\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // audit leaf_main sha256 mismatch vs verify-leaf
+  const ctx5 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx5.bundle.runDir, ({ readJson, writeJson }) => {
+    const a = readJson('steps/audit/stdout.log');
+    a.elf.elf.regions.find(r => r.range_id === 'leaf_main').sha256 = 'sha256:' + 'f'.repeat(64);
+    writeJson('steps/audit/stdout.log', a);
+  });
+  assertCliShape(runVerifierInProcess(ctx5.argv, ctx5.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // audit elf.elf.sha256 mismatch vs receipt.revision
+  const ctx6 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx6.bundle.runDir, ({ readJson, writeJson }) => {
+    const a = readJson('steps/audit/stdout.log');
+    a.elf.elf.sha256 = 'sha256:' + 'f'.repeat(64);
+    writeJson('steps/audit/stdout.log', a);
+  });
+  assertCliShape(runVerifierInProcess(ctx6.argv, ctx6.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // validate-codex digest mismatch vs bootstrap
+  const ctx7 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx7.bundle.runDir, ({ readRaw, writeRaw }) => {
+    writeRaw('steps/validate-codex/stdout.log', readRaw('steps/validate-codex/stdout.log').replace(/sha256:[0-9a-f]{64}/, 'sha256:' + 'f'.repeat(64)));
+  });
+  assertCliShape(runVerifierInProcess(ctx7.argv, ctx7.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Separate tests for C4 #12a (tree_oid), #12b (manifest.source.input_digest), #12c (inputs.json)
+  const ctx8 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx8.bundle.runDir, ({ manifest }) => {
+    manifest.source.tree_oid = 'f'.repeat(40);
+  });
+  assertCliShape(runVerifierInProcess(ctx8.argv, ctx8.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  const ctx9 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx9.bundle.runDir, ({ manifest }) => {
+    manifest.source.input_digest = 'f'.repeat(64);
+  });
+  assertCliShape(runVerifierInProcess(ctx9.argv, ctx9.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  const ctx10 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx10.bundle.runDir, ({ readJson, writeJson }) => {
+    const inp = readJson('inputs.json');
+    inp.files[0].sha256 = 'f'.repeat(64);
+    writeJson('inputs.json', inp);
+  });
+  assertCliShape(runVerifierInProcess(ctx10.argv, ctx10.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+test('Phase 4 forged steps structure, stop-point hierarchy, environment platform/arch/preflight, and registered extra file (re-hashed)', t => {
+  // Swapped order: gate-full <-> gate-compact
+  const ctx1 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx1.bundle.runDir, ({ manifest }) => {
+    const iFull = manifest.steps.findIndex(s => s.id === 'gate-full');
+    const iComp = manifest.steps.findIndex(s => s.id === 'gate-compact');
+    [manifest.steps[iFull], manifest.steps[iComp]] = [manifest.steps[iComp], manifest.steps[iFull]];
+  });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Duplicate step ID
+  const ctx2 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx2.bundle.runDir, ({ manifest }) => {
+    manifest.steps[23] = { ...manifest.steps[0] };
+  });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Unknown step ID
+  const ctx3 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx3.bundle.runDir, ({ manifest, addArtifact }) => {
+    addArtifact('steps/extra-step/stdout.log', '');
+    addArtifact('steps/extra-step/stderr.log', '');
+    manifest.steps[23] = {
+      ...manifest.steps[23],
+      id: 'extra-step',
+      check_id: 'extra-step',
+      stdout_ref: 'steps/extra-step/stdout.log',
+      stderr_ref: 'steps/extra-step/stderr.log',
+    };
+  });
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Step status changed to SKIPPED
+  const ctx4 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx4.bundle.runDir, ({ manifest }) => {
+    manifest.steps[0].status = 'SKIPPED';
+  });
+  assertCliShape(runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Non-passing: environment.json without inputs.json
+  const ctx5 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx5.evidenceRoot, runId: ctx5.runId, sha: ctx5.sha, treeOid: ctx5.treeOid,
+    commitEntries: ctx5.commitEntries, inputDigest: ctx5.inputDigest, reference: ctx5.reference, controlsDigest: ctx5.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'BLOCKED', reason: 'INCOMPLETE_RUN', exit_code: 2 },
+    stepCount: 0, includeInputs: false, includeEnv: true, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+  });
+  assertCliShape(runVerifierInProcess(ctx5.argv, ctx5.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Non-passing: demo/current-after.json with < 24 steps
+  const ctx6 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx6.evidenceRoot, runId: ctx6.runId, sha: ctx6.sha, treeOid: ctx6.treeOid,
+    commitEntries: ctx6.commitEntries, inputDigest: ctx6.inputDigest, reference: ctx6.reference, controlsDigest: ctx6.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+    stepCount: 18, includeInputs: true, includeEnv: true, includeDemoBefore: true, includeDemoPublic: true, includeDemoAfter: true, checksShape: 'result',
+  });
+  assertCliShape(runVerifierInProcess(ctx6.argv, ctx6.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // Registered extra file in artifacts (re-hashed)
+  const ctx7 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx7.bundle.runDir, ({ addArtifact }) => {
+    addArtifact('extra-unlisted-contract.txt', 'sneaky\n');
+  });
+  assertCliShape(runVerifierInProcess(ctx7.argv, ctx7.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // environment.json wrong platform/preflight (re-hashed)
+  const ctx8 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx8.bundle.runDir, ({ readJson, writeJson }) => {
+    const env = readJson('environment.json');
+    env.platform = 'darwin';
+    writeJson('environment.json', env);
+  });
+  assertCliShape(runVerifierInProcess(ctx8.argv, ctx8.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  const ctx9 = createSyntheticEnvironment(t);
+  tamperAndRehash(ctx9.bundle.runDir, ({ readJson, writeJson }) => {
+    const env = readJson('environment.json');
+    env.preflight = 'FAIL';
+    writeJson('environment.json', env);
+  });
+  assertCliShape(runVerifierInProcess(ctx9.argv, ctx9.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+});
+
+test('Phase 4 isolated single-check guards: commit_oid-only SHA_MISMATCH, same-size sha256 tamper, unlisted symlink & O_NOFOLLOW, non-passing step-prefix swap', t => {
+  // #3a isolated: commit_oid differs while head_before and head_after equal --sha
+  const ctx1 = createSyntheticEnvironment(t);
+  const m1 = JSON.parse(readFileSync(ctx1.bundle.manifestPath, 'utf8'));
+  m1.source.commit_oid = 'f'.repeat(40);
+  writeFileSync(ctx1.bundle.manifestPath, JSON.stringify(m1), { mode: 0o600 });
+  assertCliShape(runVerifierInProcess(ctx1.argv, ctx1.fakeHome, verifyEvidence).cli, 'REJECTED', 'SHA_MISMATCH', 1);
+
+  // #13 isolated: same-length byte flip keeps size_bytes identical so only digest(bytes) !== entry.sha256 catches it
+  const ctx2 = createSyntheticEnvironment(t);
+  const checksPath = join(ctx2.bundle.runDir, 'checks.json');
+  const origChecks = readFileSync(checksPath);
+  const flipped = Buffer.from(origChecks);
+  const idx = flipped.indexOf(Buffer.from('true'));
+  assert.ok(idx >= 0);
+  flipped[idx] = 'T'.charCodeAt(0); // exact same byte length!
+  assert.equal(flipped.length, origChecks.length);
+  writeFileSync(checksPath, flipped, { mode: 0o600 });
+  assertCliShape(runVerifierInProcess(ctx2.argv, ctx2.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
+
+  // #15 isolated: unlisted symlink inside runDir -> INVALID_PATH (1) via walkRunDirectory, plus direct O_NOFOLLOW test on readRegularFileBounded
+  const ctx3 = createSyntheticEnvironment(t);
+  const outsideTarget = join(ctx3.base, 'outside-target.txt');
+  writeFileSync(outsideTarget, 'outside\n', { mode: 0o600 });
+  symlinkSync(outsideTarget, join(ctx3.bundle.runDir, 'sneaky-link'));
+  assertCliShape(runVerifierInProcess(ctx3.argv, ctx3.fakeHome, verifyEvidence).cli, 'REJECTED', 'INVALID_PATH', 1);
+  assert.throws(
+    () => readRegularFileBounded(join(ctx3.bundle.runDir, 'sneaky-link'), EVIDENCE_LIMITS.checks),
+    e => e.reason === 'INVALID_PATH' && e.exit === 1
+  );
+
+  // #19 isolated: non-passing run (stop-point C) with wrong step ID caught by verifyStepPrefix
+  const ctx4 = createSyntheticEnvironment(t);
+  writeSyntheticBundle({
+    evidenceRoot: ctx4.evidenceRoot, runId: ctx4.runId, sha: ctx4.sha, treeOid: ctx4.treeOid,
+    commitEntries: ctx4.commitEntries, inputDigest: ctx4.inputDigest, reference: ctx4.reference, controlsDigest: ctx4.controlsDigest,
+    mode: 'fail', resultOverride: { verdict: 'REJECTED', reason: 'TEST_FAILED', exit_code: 1 },
+    stepCount: 4, includeInputs: true, includeEnv: true, includeDemoBefore: false, includeDemoPublic: false, includeDemoAfter: false, checksShape: 'result',
+  });
+  tamperAndRehash(ctx4.bundle.runDir, ({ manifest }) => {
+    [manifest.steps[0], manifest.steps[1]] = [manifest.steps[1], manifest.steps[0]];
+  });
+  assertCliShape(runVerifierInProcess(ctx4.argv, ctx4.fakeHome, verifyEvidence).cli, 'REJECTED', 'EVIDENCE_MISMATCH', 1);
 });
