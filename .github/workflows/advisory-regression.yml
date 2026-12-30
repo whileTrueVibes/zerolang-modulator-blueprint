@@ -33,7 +33,7 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_SHA: ${{ github.workflow_sha || github.workflow_ref }}
-          TEST_FLOOR: '523'
+          TEST_FLOOR: '531'
         run: |
           set -euo pipefail
 
@@ -48,10 +48,12 @@ jobs:
             exit 1
           fi
 
-          if git config --list | grep -qiE '(^|\.)(credential|extraheader)'; then
+          GIT_CFG="$(git config --list)"
+          if grep -qiE '(^|\.)(credential|extraheader)' <<<"$GIT_CFG"; then
             echo "Unexpected credential or extraheader found in git config" >&2
             exit 1
           fi
+          unset GIT_CFG
 
           NODE_BIN="$(command -v node)"
           NODE_REAL="$(readlink -f "$NODE_BIN")"

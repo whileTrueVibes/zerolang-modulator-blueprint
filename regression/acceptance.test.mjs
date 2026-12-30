@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, cpSync, lstatSync,
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, cpSync, lstatSync, symlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -732,4 +732,204 @@ test('self-pin: missing or tampered scripts/acceptance-gate.mjs triggers CONTROL
   assert.equal(parsed.verdict, 'BLOCKED');
   assert.equal(parsed.reason, 'CONTROL_DRIFT');
   assert.equal(parsed.exit_code, 2);
+});
+
+// --- R1: Symlink invocation tests ---
+
+test('R1 CLI: invoked via file symlink or directory symlink outputs single-line JSON and non-zero exit', t => {
+  const ctx = createSyntheticEnvironment(t);
+  const linkBase = join(ctx.base, 'symlinks');
+  mkdirSync(linkBase, { mode: 0o700 });
+  const fileLink = join(linkBase, 'gate-link.mjs');
+  const dirLink = join(linkBase, 'scripts-link');
+  symlinkSync(gateEntry, fileLink);
+  symlinkSync(join(repoRoot, 'scripts'), dirLink);
+
+  for (const entryPath of [fileLink, join(dirLink, 'acceptance-gate.mjs')]) {
+    const res = spawnSync(
+      process.execPath,
+      [entryPath, ...ctx.argv, '--target', 'merge'],
+      { encoding: 'utf8', timeout: 15000, env: { ...process.env, HOME: ctx.fakeHome } }
+    );
+    assert.equal(res.error, undefined, res.error?.message);
+    assert.notEqual(res.status, 0);
+    const lines = res.stdout.split('\n').filter(Boolean);
+    assert.equal(lines.length, 1, `Expected single-line JSON stdout for ${entryPath}, got: ${res.stdout}`);
+    const parsed = JSON.parse(lines[0]);
+    assert.equal(parsed.verdict, 'BLOCKED');
+    assert.equal(parsed.reason, 'CI_REQUIRED');
+    assert.equal(parsed.exit_code, 2);
+    assert.equal(res.status, parsed.exit_code);
+  }
+});
+
+// --- R2: Granular policy & validator mutant-killing tests ---
+
+test('R2 policy step 2: execution_sha only, target_sha only, and local_evidence.commit_oid mismatch', () => {
+  const execOnly = makePolicyFixture('blueprint');
+  execOnly.ci.observations[0].execution_sha = SHA_B;
+  assert.deepEqual(evaluatePolicy(execOnly), { verdict: 'REJECTED', reason: 'SHA_MISMATCH', exit_code: 1 });
+
+  const targetOnly = makePolicyFixture('blueprint');
+  targetOnly.ci.observations[0].target_sha = SHA_B;
+  assert.deepEqual(evaluatePolicy(targetOnly), { verdict: 'REJECTED', reason: 'SHA_MISMATCH', exit_code: 1 });
+
+  const localOnly = makePolicyFixture('blueprint');
+  localOnly.local_evidence.commit_oid = SHA_B;
+  assert.deepEqual(evaluatePolicy(localOnly), { verdict: 'REJECTED', reason: 'SHA_MISMATCH', exit_code: 1 });
+});
+
+test('R2 policy step 3: each context field mismatch on local and CI, and CI producer_kind !== ci', () => {
+  const contextMismatches = [
+    ['repo_id', 'other-repo'],
+    ['profile', 'published'],
+    ['controls_digest', '0'.repeat(64)],
+    ['toolchain_digest', '0'.repeat(64)],
+    ['policy_digest', '0'.repeat(64)],
+  ];
+  for (const [field, badVal] of contextMismatches) {
+    const localBad = makePolicyFixture('blueprint');
+    localBad.local_evidence[field] = badVal;
+    assert.deepEqual(
+      evaluatePolicy(localBad),
+      { verdict: 'REJECTED', reason: 'CONTEXT_MISMATCH', exit_code: 1 },
+      `local ${field} mismatch`
+    );
+
+    const ciBad = makePolicyFixture('blueprint');
+    ciBad.ci.observations[0][field] = badVal;
+    assert.deepEqual(
+      evaluatePolicy(ciBad),
+      { verdict: 'REJECTED', reason: 'CONTEXT_MISMATCH', exit_code: 1 },
+      `CI ${field} mismatch`
+    );
+  }
+
+  const badProducer = makePolicyFixture('blueprint');
+  badProducer.ci.observations[0].producer_kind = 'local';
+  assert.deepEqual(evaluatePolicy(badProducer), { verdict: 'REJECTED', reason: 'UNTRUSTED_PRODUCER', exit_code: 1 });
+});
+
+test('R2 policy step 6: registered generation > high water, missing run ID, missing generation obs, duplicate check+attempt', () => {
+  const genExceedsHighWater = makePolicyFixture('blueprint');
+  genExceedsHighWater.ci.history.registered_generations = [1, 2];
+  assert.deepEqual(evaluatePolicy(genExceedsHighWater), { verdict: 'BLOCKED', reason: 'CI_HISTORY_INCOMPLETE', exit_code: 2 });
+
+  const deletedRun = makePolicyFixture('blueprint');
+  deletedRun.ci.history.registered_run_ids = ['run-1001', 'run-deleted'];
+  assert.deepEqual(evaluatePolicy(deletedRun), { verdict: 'BLOCKED', reason: 'CI_HISTORY_INCOMPLETE', exit_code: 2 });
+
+  const missingGenObs = makePolicyFixture('blueprint');
+  missingGenObs.ci.history.high_water_generation = 2;
+  missingGenObs.ci.history.registered_generations = [1, 2];
+  missingGenObs.ci.observations[0].generation = 2;
+  missingGenObs.reviews[0].generation = 2;
+  missingGenObs.revalidation.generation = 2;
+  assert.deepEqual(evaluatePolicy(missingGenObs), { verdict: 'BLOCKED', reason: 'CI_HISTORY_INCOMPLETE', exit_code: 2 });
+
+  const dupCheckAttempt = makePolicyFixture('blueprint');
+  dupCheckAttempt.ci.observations.push({
+    ...dupCheckAttempt.ci.observations[0],
+    external_run_id: 'run-1002',
+  });
+  dupCheckAttempt.ci.history.registered_run_ids = ['run-1001', 'run-1002'];
+  assert.deepEqual(evaluatePolicy(dupCheckAttempt), { verdict: 'BLOCKED', reason: 'CI_HISTORY_INCOMPLETE', exit_code: 2 });
+});
+
+test('R2 policy step 6/8: higher attempt wins over lower attempt in both directions and input orders', () => {
+  for (const reverse of [false, true]) {
+    // attempt 1 failure, attempt 2 success -> ACCEPTED
+    const passLater = makePolicyFixture('blueprint');
+    const a1Fail = { ...passLater.ci.observations[0], attempt: 1, conclusion: 'failure' };
+    const a2Pass = { ...passLater.ci.observations[0], attempt: 2, conclusion: 'success' };
+    passLater.ci.observations = reverse ? [a2Pass, a1Fail] : [a1Fail, a2Pass];
+    passLater.reviews[0].attempt = 2;
+    assert.deepEqual(evaluatePolicy(passLater), { verdict: 'ACCEPTED', reason: 'POLICY_SATISFIED', exit_code: 0 });
+
+    // attempt 1 success, attempt 2 failure -> LATEST_RUN_FAILED
+    const failLater = makePolicyFixture('blueprint');
+    const a1Pass = { ...failLater.ci.observations[0], attempt: 1, conclusion: 'success' };
+    const a2Fail = { ...failLater.ci.observations[0], attempt: 2, conclusion: 'failure' };
+    failLater.ci.observations = reverse ? [a2Fail, a1Pass] : [a1Pass, a2Fail];
+    failLater.reviews[0].attempt = 2;
+    assert.deepEqual(evaluatePolicy(failLater), { verdict: 'REJECTED', reason: 'LATEST_RUN_FAILED', exit_code: 1 });
+  }
+});
+
+test('R2 policy step 10: review binding fields, quorum count 2 with 1 reviewer, and role mismatch', () => {
+  const reviewFieldMismatches = [
+    ['commit_oid', SHA_B],
+    ['controls_digest', '0'.repeat(64)],
+    ['toolchain_digest', '0'.repeat(64)],
+    ['policy_digest', '0'.repeat(64)],
+    ['generation', 2],
+    ['external_run_id', 'run-other'],
+    ['attempt', 2],
+  ];
+  for (const [field, badVal] of reviewFieldMismatches) {
+    const input = makePolicyFixture('blueprint');
+    input.reviews[0][field] = badVal;
+    assert.deepEqual(
+      evaluatePolicy(input),
+      { verdict: 'BLOCKED', reason: 'REVIEW_REQUIRED', exit_code: 2 },
+      `review ${field} mismatch`
+    );
+  }
+
+  const quorumTwo = makePolicyFixture('blueprint', {
+    rules: { reviewer_quorum: [{ role: 'owner', count: 2 }] },
+  });
+  assert.deepEqual(evaluatePolicy(quorumTwo), { verdict: 'BLOCKED', reason: 'REVIEW_REQUIRED', exit_code: 2 });
+
+  const wrongRole = makePolicyFixture('blueprint');
+  wrongRole.reviews[0].role = 'peer';
+  assert.deepEqual(evaluatePolicy(wrongRole), { verdict: 'BLOCKED', reason: 'REVIEW_REQUIRED', exit_code: 2 });
+});
+
+test('R2 policy step 11: revalidation.generation mismatch only returns BLOCKED/CI_HISTORY_INCOMPLETE 2', () => {
+  const input = makePolicyFixture('blueprint');
+  input.revalidation.generation = 2;
+  assert.deepEqual(evaluatePolicy(input), { verdict: 'BLOCKED', reason: 'CI_HISTORY_INCOMPLETE', exit_code: 2 });
+});
+
+test('R2 policy & validator: duplicate quorum role and validateVerifierResult failure cases', () => {
+  const dupQuorum = makePolicyFixture('blueprint', {
+    rules: {
+      reviewer_quorum: [
+        { role: 'owner', count: 1 },
+        { role: 'owner', count: 1 },
+      ],
+    },
+  });
+  assert.deepEqual(evaluatePolicy(dupQuorum), { verdict: 'BLOCKED', reason: 'POLICY_UNAVAILABLE', exit_code: 2 });
+
+  const validVerifier = {
+    cli: {
+      schema_version: 1,
+      run_id: SYNTH_RUN_ID,
+      verdict: 'VERIFIED',
+      reason: 'LOCAL_ONLY',
+      exit_code: 0,
+      evidence_relpath: `${SYNTH_RUN_ID}/manifest.json`,
+    },
+    manifest_digest: DIGEST_MANIFEST,
+    verified_manifest: { run_id: SYNTH_RUN_ID },
+  };
+  assert.equal(validateVerifierResult(validVerifier).ok, true);
+
+  const wrongExit = structuredClone(validVerifier);
+  wrongExit.cli.exit_code = 1;
+  assert.equal(validateVerifierResult(wrongExit).ok, false);
+
+  const missingDigest = structuredClone(validVerifier);
+  missingDigest.manifest_digest = null;
+  assert.equal(validateVerifierResult(missingDigest).ok, false);
+
+  const missingManifest = structuredClone(validVerifier);
+  missingManifest.verified_manifest = null;
+  assert.equal(validateVerifierResult(missingManifest).ok, false);
+
+  const extraField = structuredClone(validVerifier);
+  extraField.cli.extra = 'unexpected';
+  assert.equal(validateVerifierResult(extraField).ok, false);
 });

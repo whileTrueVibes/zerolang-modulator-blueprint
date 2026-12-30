@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Closed acceptance gate CLI entrypoint for M2.3.
 // Always fails closed when local verification fails or trusted CI is unavailable.
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { verifyEvidence, parseVerifyArgs } from './lib/evidence-verify.mjs';
 import { validateVerifierResult, finalizeProduction } from './lib/acceptance-policy.mjs';
@@ -93,7 +94,16 @@ function runAcceptanceGate(argv) {
   return makeOutput(cli.run_id, 'BLOCKED', 'POLICY_UNAVAILABLE', 2, cli.evidence_relpath);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function isEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntrypoint()) {
   let out;
   try {
     out = runAcceptanceGate(process.argv.slice(2));
