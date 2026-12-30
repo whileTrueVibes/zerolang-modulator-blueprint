@@ -4,8 +4,9 @@ M2.1.1 update: see `m2-1-1-corrective-actions.md`. Published live execution is
 BLOCKED/EVALUATOR_UNAVAILABLE until a protected evaluator adapter exists.
 
 This is an advisory local runner for reviewed code on Linux x86_64. It never
-returns ACCEPTED and is not a merge check. M2.2 evidence re-verification, M2.3
-acceptance policy, and M2.4 live certification are not implemented here.
+returns ACCEPTED and is not a merge check. M2.2 evidence verification is
+implemented in `scripts/verify-evidence.mjs`; see [m2-2-evidence.md](m2-2-evidence.md).
+M2.3 acceptance policy and M2.4 live certification are not implemented here.
 No reference is shipped or auto-approved. No host service is installed.
 
 Run with the reviewed Node executable (replace `<control-id>` with the control ID provisioned by the owner for that exact commit):
@@ -69,11 +70,12 @@ not a ready-to-trust reference; all digests must come from reviewed material.
 
 `mode` is `100644` or `100755`; file hashes are lowercase SHA-256 of exact bytes.
 Lists must include the gate, pack, package.json, `templates/project/package.json`,
-all scripts, regression fixtures and tests, toolchain lock, any npm
-config/lockfile/dependency inputs. Blueprint also requires the stock bootstrap
+all scripts, schemas (`schemas/`), regression fixtures and tests, toolchain lock,
+any npm config/lockfile/dependency inputs. Blueprint also requires the stock bootstrap
 and all four double-length fixture files, and compares the bootstrapped demo's
 `package.json` against `templates/project/package.json`.
-`runner_files` includes `scripts/verify-runner.mjs` and every `scripts/lib/` file
+`runner_files` includes `scripts/verify-runner.mjs`, `scripts/verify-evidence.mjs`,
+every `schemas/` file, and every `scripts/lib/` file
 from the verifier checkout actually executing. New executable surfaces must
 receive review and a new reference; no lock is updated by the runner.
 
@@ -121,8 +123,10 @@ an in-memory ownership handle. Completed evidence is never deleted automatically
 Crash leftovers require manual inspection and must never be exported. Pre-run failures can have null run ID/path. Log
 export is blocked on recognized credential markers. This is a conservative
 screen, not a guarantee that arbitrary untrusted output is safe to export.
-M2.1 writes provisional contract-v1 evidence; independent schema validation and
-re-reading are explicitly M2.2. Never infer authenticity from these checksums.
+Evidence conforms to `schemas/evidence.schema.json` (runner version `m2.2.0`)
+and is re-verified independently by `scripts/verify-evidence.mjs`; see
+[m2-2-evidence.md](m2-2-evidence.md). Never infer external authenticity from
+local checksums alone.
 
 ## Tests and host commands
 
