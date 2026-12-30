@@ -62,11 +62,14 @@ test('M2 scope: production CLI entry point blocks published with EVALUATOR_UNAVA
 
   const runnerFiles = inventory(join(repoRoot, 'scripts/lib'))
     .map(e => ({ ...e, path: 'scripts/lib/' + e.path }))
-    .concat({
-      path: 'scripts/verify-runner.mjs',
-      mode: (lstatSync(runnerEntry).mode & 0o111) ? '100755' : '100644',
-      sha256: digest(readFileSync(runnerEntry)),
-    });
+    .concat(
+      inventory(join(repoRoot, 'schemas')).map(e => ({ ...e, path: 'schemas/' + e.path })),
+      {
+        path: 'scripts/verify-runner.mjs',
+        mode: (lstatSync(runnerEntry).mode & 0o111) ? '100755' : '100644',
+        sha256: digest(readFileSync(runnerEntry)),
+      }
+    );
 
   const repoEntries = ['scripts/zero-gate.mjs', '.modulator/pack.json', 'package.json'].map(rel => {
     const abs = join(repo, rel);
