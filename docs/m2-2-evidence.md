@@ -49,7 +49,7 @@ Stdout contains exactly one JSON object with six fields:
 |---:|---|---|---|
 | 0 | `VERIFIED` | `LOCAL_ONLY` | Evidence is intact and passed full independent recomputation for `--sha` and `--control` |
 | 1 | `REJECTED` | `RUN_FAILED` | Evidence is intact and self-consistent, and the recorded run ended with `REJECTED` |
-| 1 | `REJECTED` | `EVIDENCE_MISMATCH` | Hash, size, permission, step output, nested check, or cross-file consistency failed |
+| 1 | `REJECTED` | `EVIDENCE_MISMATCH` | Hash, size, permission, step output, malformed step JSON structure/type (M1), nested check, or cross-file consistency failed |
 | 1 | `REJECTED` | `CONTEXT_MISMATCH` | Repository ID, profile, policy, controls, toolchain, gate, pack, or runner identity differs |
 | 1 | `REJECTED` | `SHA_MISMATCH` | `commit_oid`, `head_before`, or (for passing runs) `head_after` does not equal `--sha` |
 | 1 | `REJECTED` | `INVALID_PATH` | Symlink, non-regular file (such as a FIFO), path traversal, or unsafe path detected |
@@ -58,7 +58,7 @@ Stdout contains exactly one JSON object with six fields:
 | 2 | `BLOCKED` | `CONTROL_MISSING` | Registry or control reference is missing |
 | 2 | `BLOCKED` | `CONTROL_DRIFT` | Candidate controls or pinned runner/schema files do not match the reference |
 | 2 | `BLOCKED` | `EVALUATOR_UNAVAILABLE` | `--profile published` cannot run until a protected evaluator adapter exists |
-| 2 | `BLOCKED` | `EVIDENCE_INCOMPLETE` | Missing/truncated/malformed/schema-invalid/oversized evidence, invalid UTF-8, or invalid UTC timestamp |
+| 2 | `BLOCKED` | `EVIDENCE_INCOMPLETE` | Missing/truncated/malformed/schema-invalid/oversized evidence, invalid UTF-8, invalid UTC timestamp, or non-passing `checks.json` missing required demo files for its recorded step count (M2) |
 | 2 | `BLOCKED` | `RUN_CONFLICT` | Conflict marker (`.lock` or `manifest.pending`) exists alongside `manifest.json` |
 | 64 | `USAGE` | `INVALID_ARGUMENT` | Missing, unknown, duplicate, or malformed CLI arguments, or non-commit SHA |
 
@@ -103,6 +103,24 @@ Stdout contains exactly one JSON object with six fields:
 - **Non-passing runs:** Only the files produced up to the recorded stop point
   are required; later-stage files present before their stop point are rejected
   with `EVIDENCE_MISMATCH`.
+  - When `checks.json` uses the `{ result }` shape (`checks_rejected` /
+    `checks_blocked`):
+    - `steps.length >= 13` requires `demo/current-before.json` (otherwise
+      `BLOCKED` / `EVIDENCE_INCOMPLETE`, exit 2).
+    - `steps.length >= 18` requires `demo/public.json` (otherwise
+      `BLOCKED` / `EVIDENCE_INCOMPLETE`, exit 2).
+    - 12 steps with no demo files, 17 steps with only
+      `demo/current-before.json`, and 24 steps without `demo/current-after.json`
+      remain valid non-passing runs (`RUN_FAILED` / `RUN_BLOCKED`).
+  - When `checks.json` uses the `checks_details` shape on a non-passing run,
+    missing files or fewer than 24 steps are rejected with `EVIDENCE_MISMATCH`
+    (exit 1).
+- **Malformed step JSON (M1):** Inside `recomputeBlueprint24Steps`, unexpected
+  runtime errors (such as `TypeError` from wrong-typed or `null` elements like
+  `cases[0] = null` or non-array/null-element `elf.elf.regions`) are classified
+  as `REJECTED` / `EVIDENCE_MISMATCH` (exit 1). Existing `Failure` errors (such
+  as invalid UTF-8 in a step log) keep their original reason (for example,
+  `BLOCKED` / `EVIDENCE_INCOMPLETE`, exit 2).
 
 ### Nested audit checks
 
@@ -130,6 +148,40 @@ resulting evidence bundle.
   same local OS user, a process or user with the same UID can modify or forge
   the entire evidence directory (including recomputing hashes and rewriting logs).
   Stronger provenance requires isolated CI execution planned for M3.
+- **What cannot be proven from evidence alone:**
+  - Failure causes originating outside step logs, such as `CLEANUP_FAILED`,
+    source changes after the run completed, or timeouts occurring after all 24
+    steps finished.
+  - What files or contents were actually staged and committed during `demo-add`
+    and `demo-commit`.
+  - The actual contents of `stale.hex` (only the lint/gate outputs are logged).
+  - Whether `ZERO_OUTPUT=compact` was actually set in the environment during the
+    `gate-compact` step.
+  - The cryptographic HMAC seal on the receipt.
+  - Narrative or descriptive fields in tool logs are not all validated.
+- **Preparing a new controls set and host re-verification:**
+  When pinned files change, draft a new controls set (`<control-id>`) outside
+  the repository following the reference provisioning workflow described in
+  `docs/m2-1-runner.md`, review the diff against the previous control set, and
+  rehearse in disposable temporary directories under `/tmp` before installing
+  under `/home/USER/.config/zero-blueprint/`. After installation, re-run on the
+  host:
+
+  ```sh
+  node scripts/verify-runner.mjs \
+    --repo /home/USER/src/zerolang-modulator-blueprint \
+    --profile blueprint \
+    --sha <commit-oid> \
+    --control <control-id>
+
+  node scripts/verify-evidence.mjs \
+    --run-id <run-id> \
+    --repo /home/USER/src/zerolang-modulator-blueprint \
+    --profile blueprint \
+    --sha <commit-oid> \
+    --control <control-id>
+  ```
+
 - **No external authenticity:** Passing local verification only shows internal
   consistency against the local reference installed under
   `/home/USER/.config/zero-blueprint/`. It is not a merge authorization or CI
