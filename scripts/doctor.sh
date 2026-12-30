@@ -28,7 +28,7 @@ checksum() {
 compare OS "$(uname -s)" "$(pin .platform)"
 compare CPU "$(uname -m)" "$(pin .architecture)"
 compare .nvmrc "$(cat "$root/.nvmrc")" "$(pin .node)"
-for name in scripts/zero-gate.mjs .modulator/pack.json; do
+for name in scripts/zero-gate.mjs scripts/lib/strict-json.mjs .modulator/pack.json; do
   checksum "$name" "$root/$name"
 done
 

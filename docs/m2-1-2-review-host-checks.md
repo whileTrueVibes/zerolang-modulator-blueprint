@@ -1,6 +1,6 @@
 # M2.1.2 Host Verification Checks (Reduced M2 Scope)
 
-Review status: **Pending Host run and independent review.**
+Review status: **M2.1.2 reviewed (`VERIFIED/LOCAL_ONLY`, live run `70a49c8e…`); M2.1.3 at `d371f21` `VERIFIED/LOCAL_ONLY` (live run `e2ae9ce9-4a50-496a-9ee6-926d9f53fca7`).** These results apply only to their respective commits; any new commit requires a fresh live run with owner-provisioned controls. `published` remains `DEFERRED_M3`.
 
 ## M2 scope and boundaries
 
@@ -83,7 +83,21 @@ node --test --test-isolation=none --test-reporter=tap \
   regression/host/blueprint-real.test.mjs
 ```
 
-### 4. Repository checks and syntax check
+### 4. Gate protection Host test (`regression/host/gate-protection.test.mjs`)
+
+Runs `scripts/init-zerolang-modulator.sh` in an isolated temporary `HOME` and
+`MODULATOR_STATE_DIR` and sends `PreToolUse` (`Edit` and `Write`) events into
+the pinned Modulator `claude-code` adapter hook to verify that `scripts/zero-gate.mjs`
+and every relative module it imports (including `scripts/lib/strict-json.mjs`) are
+refused with the exact `zero-protect-managed-artifacts` rule message, while
+`leaf.hex` and `scripts/lib/other.mjs` are allowed:
+
+```bash
+node --test --test-isolation=none --test-reporter=tap \
+  regression/host/gate-protection.test.mjs
+```
+
+### 5. Repository checks and syntax check
 
 ```bash
 git diff --check HEAD
@@ -106,8 +120,11 @@ machines without the original publishing key.
 
 ## Gate before M2.2
 
-No commit, push, merge, repo `zero write`, key access, or M2.2 work occurs before
-Host run results and independent review complete. Clean live `blueprint` via
-`scripts/verify-runner.mjs` remains `NOT_RUN` until an owner-approved clean commit
-and external controls exist. `published` live and isolated worker execution remain
-`DEFERRED_M3`.
+M2.1.2 passed independent review and live run `70a49c8e…` (`VERIFIED/LOCAL_ONLY`),
+and M2.1.3 at `d371f21` passed live run `e2ae9ce9-4a50-496a-9ee6-926d9f53fca7`
+(`VERIFIED/LOCAL_ONLY`). Those live verdicts apply only to those exact commits:
+any subsequent commit (including M2.1.4) requires independent review, newly
+provisioned external controls, and a new live `blueprint` run via
+`scripts/verify-runner.mjs`. No commit, push, merge, repo `zero write`, key
+access, or M2.2 work occurs before owner approval. `published` live and isolated
+worker execution remain `DEFERRED_M3`.

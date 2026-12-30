@@ -18,7 +18,7 @@
     "zero": "450d9b6507b375f6c9e42a86999f3f8f5e41b4aaacdd6bc1a80cc3936cfaf411",
     "guest-exec": "f5daf4c5fd8215c902c3ae9fb995ced8367c9dead193fe0c87a4440bd781b86c",
     "scripts/zero-gate.mjs": "d0df3f45124d8aaa1e75a928bacdad938ea937b83c4b9bafe468d5e404b3d95b",
-    ".modulator/pack.json": "0f8027fdaefefe009f070140f6155d333c4d96f572f9ec52309f36d491577f2e",
+    ".modulator/pack.json": "e869f38155ad5681098705ca3875961415d02b53cf3f5280d075a34186e410a1",
     "scripts/lib/strict-json.mjs": "05a4a3b8ab5ad5b47d64eb4d227196a75474da05d851a3b340f0b6857c3b9537"
   }
 }

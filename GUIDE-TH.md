@@ -25,7 +25,7 @@ flowchart TD
 ```
 
 ### สิ่งที่อัปเกรดใน `v0.2.0` (จากผลการทดสอบจริง)
-1. **ป้องกันโปรเจกต์พังจาก `receipt-untrusted` ตั้งแต่ก่อนเขียนไฟล์:** บล็อกการแก้ไขไฟล์ที่ผนึกด้วยใบเสร็จ (`intent.md`, `tests/public.json`, `app`, `current.json`, `project.json`, `revisions/**`) และไฟล์สคริปต์ตรวจ (`scripts/zero-gate.mjs`) โดยตรง บังคับให้แก้ไขผ่านไฟล์พัก (`spec-intent.md`, `tests.json`, `leaf.hex`) แล้ว publish ด้วย `zero write` เท่านั้น
+1. **ป้องกันโปรเจกต์พังจาก `receipt-untrusted` ตั้งแต่ก่อนเขียนไฟล์:** บล็อกการแก้ไขไฟล์ที่ผนึกด้วยใบเสร็จ (`intent.md`, `tests/public.json`, `app`, `current.json`, `project.json`, `revisions/**`) และไฟล์สคริปต์ตรวจ (`scripts/zero-gate.mjs`, `scripts/lib/strict-json.mjs`) โดยตรงผ่านเครื่องมือ Edit/Write บังคับให้แก้ไขผ่านไฟล์พัก (`spec-intent.md`, `tests.json`, `leaf.hex`) แล้ว publish ด้วย `zero write` เท่านั้น (กฎนี้ไม่ครอบคลุมคำสั่ง shell เช่น `sed -i` หรือการแก้ `package.json`)
 2. **ปิดช่องโหว่ `0 test cases` และ `intent.md` ค้างค่าเริ่มต้น:** สคริปต์ [zero-gate.mjs](scripts/zero-gate.mjs) บังคับว่า `intent.md` ต้องไม่มีข้อความตัวอย่างตั้งต้น และ `zero test` ต้องรันเทสต์จริงอย่างน้อย 1 ข้อ (`recorded_cases >= 1`)
 3. **ตรวจความตรงกันของ `leaf.hex` กับไบนารี `app` + `zero lint`:** ดักปัญหา offset/ruler เพี้ยน (`ruler-backwards`) และกันกรณีแก้ `leaf.hex` ทิ้งไว้แต่ลืม publish ลง `app`
 4. **ไม่หลุด Gate แม้ GUI/IDE ไม่มี `~/.zerolang/bin` บน `PATH`:** เพราะ Gate ผูกกับคำสั่ง `node scripts/zero-gate.mjs` (ซึ่ง `node` มีบน `PATH` เสมอ) และตัวสคริปต์จะค้นหา `zero` จาก `~/.zerolang/bin/zero` ให้อัตโนมัติ
@@ -130,6 +130,7 @@ MODULATOR_ROLE=build modulator explain --adapter agy
 | `AGENTS.md` | **แก้ไขได้** | กติกาสั้นกระชับสำหรับบอกขั้นตอนพื้นฐานให้ Agent ตอนเริ่มงาน |
 | `.modulator/pack.json` | **ล็อกด้วย SHA-256** | กฎ Runtime 4 ข้อของ Modulator (`v0.2.0`) |
 | `scripts/zero-gate.mjs` | **ห้าม Agent แก้** | สคริปต์ตรวจความถูกต้องครบ 6 เงื่อนไขในคำสั่งเดียว |
+| `scripts/lib/strict-json.mjs` | **ห้าม Agent แก้** | โมดูลช่วยอ่าน JSON แบบเข้มงวดที่ `scripts/zero-gate.mjs` เรียกใช้ |
 | `app`, `intent.md`, `tests/public.json`, `project.json`, `current.json`, `revisions/` | **ผนึกด้วย Receipt (ห้ามแก้ตรง ๆ)** | ไฟล์ที่จัดการโดยคำสั่ง `zero write` / `zero edit` เท่านั้น |
 
 > [!NOTE]

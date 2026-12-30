@@ -8,11 +8,11 @@ returns ACCEPTED and is not a merge check. M2.2 evidence re-verification, M2.3
 acceptance policy, and M2.4 live certification are not implemented here.
 No reference is shipped or auto-approved. No host service is installed.
 
-Run with the reviewed Node executable:
+Run with the reviewed Node executable (replace `<control-id>` with the control ID provisioned by the owner for that exact commit):
 
 ```sh
 node scripts/verify-runner.mjs --repo "$PWD" --profile blueprint \
-  --sha "$(git rev-parse HEAD)" --control blueprint-local-v1
+  --sha "$(git rev-parse HEAD)" --control <control-id>
 ```
 
 The only four flags are required, unique, and have literal values. The repo
@@ -43,7 +43,7 @@ Registry shape (substitute canonical real paths and a stable repository ID):
       "root": "/home/USER/src/zerolang-modulator-blueprint",
       "repo_id": "zerolang-modulator-blueprint",
       "profile": "blueprint",
-      "controls": ["blueprint-local-v1"]
+      "controls": ["<control-id>"]
     }
   ]
 }
@@ -154,11 +154,12 @@ bound to the original publishing host key and fails with `envelope-mismatch` or
 
 Live runner verification requires a maintainer-reviewed, clean commit containing
 this implementation and an external reference for that exact control set. This
-session does not create that source commit. After those prerequisites exist:
+session does not create that source commit. After those prerequisites exist,
+replace `<control-id>` with the control ID provisioned by the owner for that exact commit:
 
 ```sh
 node scripts/verify-runner.mjs --repo "$PWD" --profile blueprint \
-  --sha "$(git rev-parse HEAD)" --control blueprint-local-v1
+  --sha "$(git rev-parse HEAD)" --control <control-id>
 # For a separately registered clean published project:
 node scripts/verify-runner.mjs --repo /absolute/path/to/published-project \
   --profile published \

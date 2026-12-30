@@ -6,7 +6,7 @@
   - **`tests.json`** — staged public cases: `{"cases":[{"name":"basic","stdin_hex":"2829","stdout":"1\n","exit":0}]}` (>= 1 case required).
   - **`leaf.hex`** (or `src/*.hex`) — authored machine code hex bytes with canonical rulers and comments. Never use a C/Rust compiler, assembler, or script to generate machine code.
 - **Receipt-sealed & protected files (NEVER edit, overwrite, or delete directly):**
-  - `intent.md`, `tests/public.json`, `app`, `current.json`, `project.json`, `revisions/**`, and `scripts/zero-gate.mjs`.
+  - `intent.md`, `tests/public.json`, `app`, `current.json`, `project.json`, `revisions/**`, `scripts/zero-gate.mjs`, and `scripts/lib/strict-json.mjs`.
   - Editing `intent.md` or `tests/public.json` directly in place invalidates the active receipt (`receipt-untrusted`). Always publish them from `spec-intent.md` and `tests.json` via `zero write`.
 
 ## Standard Build & Publication Loop

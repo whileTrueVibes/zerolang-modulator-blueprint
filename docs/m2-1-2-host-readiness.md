@@ -47,11 +47,12 @@ exit codes in a new evidence directory. See `docs/m2-1-2-review-host-checks.md` 
 the exact focused, full, and real-blueprint Host commands.
 
 Only after independent review, a clean owner-approved commit SHA, and independently
-provisioned external controls for that SHA:
+provisioned external controls for that SHA (replace `<control-id>` with the control
+ID provisioned by the owner for that exact commit):
 
 ```sh
 node scripts/verify-runner.mjs --repo "$PWD" --profile blueprint \
-  --sha "$(git rev-parse HEAD)" --control blueprint-local-v1
+  --sha "$(git rev-parse HEAD)" --control <control-id>
 ```
 
 Expected highest verdict: `VERIFIED / LOCAL_ONLY` (exit 0) for `blueprint` when all
